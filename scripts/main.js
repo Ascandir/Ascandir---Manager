@@ -373,6 +373,62 @@ function refreshControls() {
 }
 
 /* -------------------------------------------- */
+/*  Ascandir-Module aus "Game Settings" ausblenden */
+/* -------------------------------------------- */
+
+/** IDs der Module, die im Fenster "Game Settings" nicht mehr erscheinen sollen. */
+function idsHiddenFromGameSettings() {
+  if (!safeGet(ID, "hideFromGameSettings")) return new Set();
+  return new Set(ascandirModules().filter((m) => m.id !== ID).map((m) => m.id));
+}
+
+/** Datenebene: Kategorien der Ascandir-Module gar nicht erst aufbauen. */
+function wrapSettingsConfig() {
+  const SC = foundry.applications.settings?.SettingsConfig;
+  const proto = SC?.prototype;
+  if (!proto || typeof proto._prepareCategoryData !== "function" || proto._prepareCategoryData.__ascandir) return;
+  const original = proto._prepareCategoryData;
+  const wrapped = function (...args) {
+    const result = original.apply(this, args);
+    const strip = (data) => {
+      try {
+        const hide = idsHiddenFromGameSettings();
+        if (!hide.size || !data || typeof data !== "object") return data;
+        if (Array.isArray(data)) return data.filter((c) => !hide.has(c?.id));
+        for (const id of hide) delete data[id];
+        if (data.categories && typeof data.categories === "object") strip(data.categories);
+      } catch (err) {
+        console.warn(`${ID} | Ausblenden in den Spieleinstellungen fehlgeschlagen`, err);
+      }
+      return data;
+    };
+    return result instanceof Promise ? result.then(strip) : strip(result);
+  };
+  wrapped.__ascandir = true;
+  proto._prepareCategoryData = wrapped;
+}
+
+/** Sicherheitsnetz im Fenster selbst: Reiter und Inhalte der Ascandir-Module entfernen. */
+function onRenderSettingsConfig(app, html) {
+  const hide = idsHiddenFromGameSettings();
+  if (!hide.size) return;
+  const root = html instanceof HTMLElement ? html : html?.[0] ?? app?.element;
+  if (!root) return;
+  let removedActive = false;
+  for (const id of hide) {
+    const sel = [`[data-tab="${CSS.escape(id)}"]`, `[data-category="${CSS.escape(id)}"]`].join(",");
+    for (const el of root.querySelectorAll(sel)) {
+      if (el.classList.contains("active")) removedActive = true;
+      el.remove();
+    }
+    // Einzelne Einstellungen, falls sie in einem gemeinsamen Reiter stehen
+    for (const el of root.querySelectorAll(`[name^="${CSS.escape(id)}."]`)) el.closest(".form-group")?.remove();
+    for (const el of root.querySelectorAll(`[data-key^="${CSS.escape(id)}."]`)) el.closest(".form-group")?.remove();
+  }
+  if (removedActive) root.querySelector("nav [data-tab], nav [data-action='tab']")?.click();
+}
+
+/* -------------------------------------------- */
 /*  Konfigurationsfenster                       */
 /* -------------------------------------------- */
 
@@ -788,6 +844,11 @@ Hooks.once("init", () => {
     scope: "world", config: true, type: Boolean, default: true,
     onChange: () => refreshControls()
   });
+  game.settings.register(ID, "hideFromGameSettings", {
+    name: "Ascandir-Module in den Spieleinstellungen ausblenden",
+    hint: "Die Einstellungen der anderen Ascandir-Module erscheinen nicht mehr im normalen Fenster „Game Settings“, sondern nur noch im Ascandir Manager.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
   game.settings.register(ID, "hiddenModules", {
     scope: "client", config: false, type: Array, default: [],
     onChange: () => refreshControls()
@@ -804,6 +865,8 @@ Hooks.once("init", () => {
   Hooks.on("getSceneControlButtons", onGetSceneControlButtons);
   Hooks.on("renderSceneControls", onRenderSceneControls);
   Hooks.on("renderSettings", onRenderSettings);
+  Hooks.on("renderSettingsConfig", onRenderSettingsConfig);
+  wrapSettingsConfig();
 
   const publicApi = {
     /** Knöpfe für ein Modul anmelden (ersetzt die eingebauten Knöpfe dieses Moduls). */

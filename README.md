@@ -12,6 +12,7 @@ Zentrales Menü für alle Ascandir-Module in Foundry VTT v14.
   - alle normalen Einstellungen (Welt / Benutzer / nur dieser Rechner) zum direkten Bearbeiten
   - „Im Ascandir-Menü anzeigen“ (pro Benutzer)
 - Knöpfe, die Ascandir-Module bisher in die Token-Leiste hängen (Combat HUD, Gruppenübersicht, NSC-Belebung, Sichtkegel …), wandern ins Ascandir-Menü. Abschaltbar in den Einstellungen.
+- Die Einstellungen der anderen Ascandir-Module verschwinden aus dem normalen Fenster „Game Settings“ und sind nur noch im Manager zu finden (abschaltbar).
 - Ascandir-Module werden am Autor „Ascandir“ erkannt (oder Titel bzw. ID beginnt mit „Ascandir“).
 
 ## Installation
