@@ -21,9 +21,9 @@
   right: 15%;
   border-top: 1px solid rgba(200, 160, 90, 0.55);
 }
-#scene-controls-tools.ascandir-manager-tools .ascandir-config-tool button,
-#scene-controls-tools.ascandir-manager-tools button.ascandir-config-tool {
-  color: #e9c46a;
+/* Knopf in der Einstellungen-Seitenleiste */
+.ascandir-manager-settings-btn i {
+  color: #c8a05a;
 }
 
 /* ---------- Konfigurationsfenster ---------- */

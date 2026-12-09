@@ -5,7 +5,7 @@ Zentrales Menü für alle Ascandir-Module in Foundry VTT v14.
 ## Was es macht
 
 - **Eigene Gruppe in der linken Werkzeugleiste** (Drachen-Symbol, ganz unten). Ein Klick darauf füllt die Spalte rechts daneben mit den Steuerknöpfen aller **aktiven** Ascandir-Module – getrennt nach Modul.
-- **Knopf „Ascandir“** (goldener Drache, oben in der Spalte): öffnet ein Fenster mit **allen installierten** Ascandir-Modulen (aktiv und inaktiv). Pro Modul:
+- **Knopf „Ascandir Manager“** in der Einstellungen-Seitenleiste rechts (unter „Game Settings“ bzw. „DAS Settings“): öffnet ein Fenster mit **allen installierten** Ascandir-Modulen (aktiv und inaktiv). Pro Modul:
   - Version, Beschreibung, Status
   - Schnellzugriff auf die Knöpfe des Moduls
   - weitere Einstellungs-Fenster des Moduls

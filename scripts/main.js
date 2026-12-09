@@ -232,12 +232,6 @@ function onGetSceneControlButtons(controls) {
   };
 
   add("select", { title: "Auswählen", icon: "fa-solid fa-expand" });
-  add("ascandir-config", {
-    title: "Ascandir – Module konfigurieren",
-    icon: "fa-solid fa-dragon",
-    button: true,
-    onChange: () => AscandirConfig.open()
-  });
 
   // Knöpfe, die andere Ascandir-Module in die Token-Leiste hängen, hierher übernehmen
   const absorbed = new Map();
@@ -296,7 +290,7 @@ function onGetSceneControlButtons(controls) {
     title: "Ascandir",
     icon: "fa-solid fa-dragon",
     order: 10000, // ganz unten, unter allen anderen Gruppen
-    visible: true,
+    visible: Object.keys(tools).length > 1,
     activeTool: "select",
     tools
   };
@@ -330,8 +324,47 @@ function onRenderSceneControls(app, html) {
     const first = toolsEl.querySelector(`[data-tool="${CSS.escape(group.tools[0])}"]`);
     (first?.closest("li") ?? first)?.classList.add("ascandir-group-start");
   }
-  const cfg = toolsEl.querySelector(`[data-tool="ascandir-config"]`);
-  (cfg?.closest("li") ?? cfg)?.classList.add("ascandir-config-tool");
+}
+
+/* -------------------------------------------- */
+/*  Knopf in der Einstellungen-Seitenleiste     */
+/* -------------------------------------------- */
+
+/** Core-Knöpfe der Einstellungen-Seitenleiste nach "Game Settings" (davor landen Modul-Knöpfe wie DAS). */
+const CORE_SETTINGS_APPS = ["controls", "modules", "world", "players", "tours", "setup", "support", "docs", "wiki", "invitations", "logout"];
+
+function onRenderSettings(app, html) {
+  const root = html instanceof HTMLElement ? html : html?.[0] ?? app?.element;
+  if (!root || root.querySelector(".ascandir-manager-settings-btn")) return;
+  const configure = root.querySelector('[data-app="configure"]');
+  if (!configure) return;
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `${configure.className} ascandir-manager-settings-btn`.trim();
+  btn.innerHTML = `<i class="fa-solid fa-dragon"></i> Ascandir Manager`;
+  btn.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    AscandirConfig.open();
+  });
+
+  // Hinter "Game Settings" und allen direkt folgenden Modul-Knöpfen (z. B. DAS Settings) einsetzen,
+  // also vor dem ersten Core-Knopf ("Controls Configuration").
+  const wrapOf = (el) => (el.parentElement?.tagName === "LI" ? el.parentElement : el);
+  let anchor = wrapOf(configure);
+  let next = anchor.nextElementSibling;
+  while (next) {
+    const b = next.matches("button") ? next : next.querySelector("button");
+    if (!b || CORE_SETTINGS_APPS.includes(b.dataset.app)) break;
+    anchor = next;
+    next = next.nextElementSibling;
+  }
+  if (anchor.tagName === "LI") {
+    const li = document.createElement("li");
+    li.append(btn);
+    anchor.after(li);
+  } else anchor.after(btn);
 }
 
 function refreshControls() {
@@ -770,6 +803,7 @@ Hooks.once("init", () => {
   // dann schon registriert, unserer läuft also zuletzt und sieht deren Knöpfe.
   Hooks.on("getSceneControlButtons", onGetSceneControlButtons);
   Hooks.on("renderSceneControls", onRenderSceneControls);
+  Hooks.on("renderSettings", onRenderSettings);
 
   const publicApi = {
     /** Knöpfe für ein Modul anmelden (ersetzt die eingebauten Knöpfe dieses Moduls). */
