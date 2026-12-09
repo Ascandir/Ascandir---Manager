@@ -1,0 +1,223 @@
+/* Ascandir - Manager */
+
+/* ---------- Werkzeugspalte links ---------- */
+#scene-controls-tools.ascandir-manager-tools {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  max-height: calc(100vh - 140px);
+  column-gap: 4px;
+}
+#scene-controls-tools.ascandir-manager-tools .ascandir-group-start {
+  margin-top: 10px;
+  position: relative;
+}
+#scene-controls-tools.ascandir-manager-tools .ascandir-group-start::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 15%;
+  right: 15%;
+  border-top: 1px solid rgba(200, 160, 90, 0.55);
+}
+#scene-controls-tools.ascandir-manager-tools .ascandir-config-tool button,
+#scene-controls-tools.ascandir-manager-tools button.ascandir-config-tool {
+  color: #e9c46a;
+}
+
+/* ---------- Konfigurationsfenster ---------- */
+.ascandir-manager {
+  --am-gold: #c8a05a;
+  --am-gold-soft: rgba(200, 160, 90, 0.35);
+  --am-bg: rgba(0, 0, 0, 0.18);
+}
+.ascandir-manager .window-content {
+  padding: 0;
+  overflow: hidden;
+}
+.ascandir-manager .am-layout {
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Liste links */
+.ascandir-manager .am-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--am-gold-soft);
+  background: var(--am-bg);
+}
+.ascandir-manager .am-side-head {
+  padding: 10px 12px;
+  font-weight: bold;
+  border-bottom: 1px solid var(--am-gold-soft);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ascandir-manager .am-side-head i { color: var(--am-gold); }
+.ascandir-manager .am-count {
+  margin-left: auto;
+  font-size: 0.8em;
+  opacity: 0.7;
+  font-weight: normal;
+}
+.ascandir-manager .am-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  flex: 1;
+}
+.ascandir-manager .am-mod {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.ascandir-manager .am-mod:hover { background: rgba(200, 160, 90, 0.12); }
+.ascandir-manager .am-mod.selected {
+  background: rgba(200, 160, 90, 0.22);
+  border-color: var(--am-gold-soft);
+}
+.ascandir-manager .am-mod.inactive { opacity: 0.55; }
+.ascandir-manager .am-mod-icon {
+  width: 20px;
+  text-align: center;
+  color: var(--am-gold);
+}
+.ascandir-manager .am-mod-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.ascandir-manager .am-mod-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ascandir-manager .am-mod-meta { font-size: 0.75em; opacity: 0.7; }
+.ascandir-manager .am-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.ascandir-manager .am-dot.on { background: #6cbf6c; box-shadow: 0 0 4px #6cbf6c; }
+.ascandir-manager .am-dot.off { background: #777; }
+
+/* Detail rechts */
+.ascandir-manager .am-main {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 12px 16px;
+}
+.ascandir-manager .am-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ascandir-manager .am-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ascandir-manager .am-head > i {
+  font-size: 2em;
+  color: var(--am-gold);
+  width: 40px;
+  text-align: center;
+}
+.ascandir-manager .am-head h2 {
+  margin: 0;
+  border: none;
+}
+.ascandir-manager .am-sub { font-size: 0.8em; opacity: 0.75; }
+.ascandir-manager .am-desc { margin: 0; opacity: 0.85; }
+.ascandir-manager .am-note {
+  padding: 10px;
+  border: 1px dashed var(--am-gold-soft);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ascandir-manager .am-box {
+  border: 1px solid var(--am-gold-soft);
+  border-radius: 6px;
+  padding: 6px 10px 10px;
+  margin: 0;
+}
+.ascandir-manager .am-box legend {
+  padding: 0 6px;
+  color: var(--am-gold);
+  font-weight: bold;
+}
+.ascandir-manager .am-scope {
+  margin: 10px 0 4px;
+  font-size: 0.85em;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.7;
+  border-bottom: 1px solid var(--am-gold-soft);
+}
+.ascandir-manager .am-row {
+  display: grid;
+  grid-template-columns: 1fr minmax(180px, 45%);
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ascandir-manager .am-row:last-child { border-bottom: none; }
+.ascandir-manager .am-label label,
+.ascandir-manager .am-label span { font-weight: bold; }
+.ascandir-manager .am-hint {
+  margin: 2px 0 0;
+  font-size: 0.8em;
+  opacity: 0.7;
+}
+.ascandir-manager .am-field { display: flex; justify-content: flex-end; }
+.ascandir-manager .am-field > * { max-width: 100%; }
+.ascandir-manager .am-field > input[type="text"],
+.ascandir-manager .am-field > input[type="number"],
+.ascandir-manager .am-field > select,
+.ascandir-manager .am-field > range-picker,
+.ascandir-manager .am-field > file-picker,
+.ascandir-manager .am-field > color-picker { width: 100%; }
+.ascandir-manager .am-reload { font-size: 0.75em; opacity: 0.6; }
+.ascandir-manager .am-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ascandir-manager .am-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ascandir-manager .am-buttons button { flex: 0 1 auto; width: auto; }
+.ascandir-manager .am-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  position: sticky;
+  bottom: -12px;
+  padding: 8px 0;
+  background: inherit;
+}
+.ascandir-manager .am-foot button { width: auto; }
+.ascandir-manager .am-save { border-color: var(--am-gold); }
+.ascandir-manager .am-empty {
+  opacity: 0.7;
+  font-style: italic;
+  padding: 8px;
+}
