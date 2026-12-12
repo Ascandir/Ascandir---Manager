@@ -176,7 +176,12 @@ function openMenu(menu) {
   try {
     const App = menu.type;
     const app = new App();
-    app.render(true);
+    // { force: true } öffnet ApplicationV2 sicher; bei alten Applications ist ein Objekt ebenfalls „wahr“ (= force)
+    const p = app.render({ force: true });
+    p?.catch?.((err) => {
+      console.error(`${ID} | Menü konnte nicht geöffnet werden`, menu, err);
+      ui.notifications.error(`„${loc(menu.name) || menu.key}“ konnte nicht geöffnet werden: ${err?.message ?? err}`);
+    });
   } catch (err) {
     console.error(`${ID} | Menü konnte nicht geöffnet werden`, menu, err);
     ui.notifications.error(`„${loc(menu.name) || menu.key}“ konnte nicht geöffnet werden.`);
@@ -543,7 +548,9 @@ class AscandirConfig extends ApplicationV2 {
     }
 
     const menus = menusOf(mod.id);
-    if (menus.length) {
+    // Menüs, die schon als Knopf im Schnellzugriff stehen, nicht noch einmal unter „Weitere Einstellungen“ zeigen
+    const menusInQuick = mod.id !== ID && !registered.get(mod.id)?.skipMenus;
+    if (menus.length && !menusInQuick) {
       html += `<fieldset class="am-box"><legend>Weitere Einstellungen</legend>${menus.map((m) => `
         <div class="am-row">
           <div class="am-label"><span>${esc(loc(m.name))}</span>${m.hint ? `<p class="am-hint">${esc(loc(m.hint))}</p>` : ""}</div>
