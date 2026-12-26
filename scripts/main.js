@@ -547,7 +547,7 @@ class AscandirConfig extends ApplicationV2 {
       }
     }
 
-    const menus = menusOf(mod.id);
+    const menus = registered.get(mod.id)?.hideMenus ? [] : menusOf(mod.id);
     // Menüs, die schon als Knopf im Schnellzugriff stehen, nicht noch einmal unter „Weitere Einstellungen“ zeigen
     const menusInQuick = mod.id !== ID && !registered.get(mod.id)?.skipMenus;
     if (menus.length && !menusInQuick) {
@@ -877,10 +877,12 @@ Hooks.once("init", () => {
 
   const publicApi = {
     /** Knöpfe für ein Modul anmelden (ersetzt die eingebauten Knöpfe dieses Moduls). */
-    registerTools(moduleId, tools, { skipMenus = false } = {}) {
+    registerTools(moduleId, tools, { skipMenus = false, hideMenus = false } = {}) {
       if (!moduleId || !Array.isArray(tools)) throw new Error("registerTools(moduleId, tools[]) erwartet");
       const list = tools.filter((t) => t?.name && t?.title).map((t) => ({ ...t }));
-      list.skipMenus = !!skipMenus;
+      // hideMenus: das Modul bringt eigene Knöpfe für seine Menüs mit → Menüs weder im Schnellzugriff noch unter „Weitere Einstellungen“
+      list.skipMenus = !!skipMenus || !!hideMenus;
+      list.hideMenus = !!hideMenus;
       registered.set(moduleId, list);
       refreshControls();
     },
