@@ -169,10 +169,44 @@ function safeGet(ns, key) {
   try { return game.settings.get(ns, key); } catch (err) { return undefined; }
 }
 
+/* -------------------------------------------- */
+/*  Schlüssel von Einstellungen und Menüs        */
+/* -------------------------------------------- */
+// Foundry speichert je nach Version "key" kurz ("gmSettings") oder schon mit Modul davor
+// ("modul.gmSettings"). Diese Helfer funktionieren mit beiden Schreibweisen.
+const shortKeyOf = (obj) => {
+  const k = String(obj?.key ?? "");
+  const ns = String(obj?.namespace ?? "");
+  return ns && k.startsWith(`${ns}.`) ? k.slice(ns.length + 1) : k;
+};
+const fullKeyOf = (obj) => (obj?.id && String(obj.id).includes(".") ? String(obj.id) : `${obj.namespace}.${shortKeyOf(obj)}`);
+
+/** Menü zu einem vollen Schlüssel finden – egal, wie Foundry es abgelegt hat. */
+function findMenu(fullKey) {
+  const menus = game.settings.menus;
+  const direct = menus?.get?.(fullKey);
+  if (direct) return direct;
+  for (const [mapKey, m] of menus?.entries?.() ?? []) {
+    if (mapKey === fullKey || fullKeyOf(m) === fullKey) return m;
+  }
+  return null;
+}
+
+/** Einstellung zu einem vollen Schlüssel finden. */
+function findSetting(fullKey) {
+  const all = game.settings.settings;
+  const direct = all?.get?.(fullKey);
+  if (direct) return direct;
+  for (const st of all?.values?.() ?? []) if (fullKeyOf(st) === fullKey) return st;
+  return null;
+}
+const getSetting = (st) => game.settings.get(st.namespace, shortKeyOf(st));
+const setSetting = (st, value) => game.settings.set(st.namespace, shortKeyOf(st), value);
+
 function menusOf(modId) {
   const skip = SKIP_MENUS[modId] ?? [];
   return Array.from(game.settings.menus?.values?.() ?? [])
-    .filter((m) => m.namespace === modId && !skip.includes(m.key))
+    .filter((m) => m.namespace === modId && !skip.includes(shortKeyOf(m)))
     .filter((m) => !m.restricted || game.user.isGM);
 }
 
@@ -185,11 +219,11 @@ function openMenu(menu) {
     Promise.resolve(p).then(() => app.bringToFront?.()).catch(() => {});
     p?.catch?.((err) => {
       console.error(`${ID} | Menü konnte nicht geöffnet werden`, menu, err);
-      ui.notifications.error(`„${loc(menu.name) || menu.key}“ konnte nicht geöffnet werden: ${err?.message ?? err}`);
+      ui.notifications.error(`„${loc(menu.name) || shortKeyOf(menu)}“ konnte nicht geöffnet werden: ${err?.message ?? err}`);
     });
   } catch (err) {
     console.error(`${ID} | Menü konnte nicht geöffnet werden`, menu, err);
-    ui.notifications.error(`„${loc(menu.name) || menu.key}“ konnte nicht geöffnet werden.`);
+    ui.notifications.error(`„${loc(menu.name) || shortKeyOf(menu)}“ konnte nicht geöffnet werden.`);
   }
 }
 
@@ -206,8 +240,8 @@ function toolDefsFor(mod) {
   if (!own?.skipMenus) {
     for (const menu of menusOf(mod.id)) {
       defs.push({
-        name: `menu-${menu.key}`,
-        title: loc(menu.name) || loc(menu.label) || menu.key,
+        name: `menu-${shortKeyOf(menu)}`,
+        title: loc(menu.name) || loc(menu.label) || shortKeyOf(menu),
         icon: menu.icon || "fa-solid fa-sliders",
         onClick: () => openMenu(menu)
       });
@@ -954,15 +988,15 @@ class AscandirConfig extends ApplicationV2 {
       const modName = `${mod.title} ${shortTitle(mod)}`;
       const items = [];
       for (const s of settingsOf(mod.id)) {
-        const name = loc(s.name) || s.key;
+        const name = loc(s.name) || shortKeyOf(s);
         const hint = loc(s.hint);
         const choices = s.choices ? Object.values(s.choices).map(loc).join(" ") : "";
-        if (matches(name, hint, s.key, choices, modName)) items.push({ kind: "setting", s, score: score(name, hint) });
+        if (matches(name, hint, shortKeyOf(s), choices, modName)) items.push({ kind: "setting", s, score: score(name, hint) });
       }
       for (const m of setupMenusOf(mod)) {
-        const name = loc(m.name) || loc(m.label) || m.key;
+        const name = loc(m.name) || loc(m.label) || shortKeyOf(m);
         const hint = loc(m.hint);
-        if (matches(name, hint, loc(m.label), m.key, modName)) items.push({ kind: "menu", m, score: score(name, hint) });
+        if (matches(name, hint, loc(m.label), shortKeyOf(m), modName)) items.push({ kind: "menu", m, score: score(name, hint) });
       }
       actionsOf(mod).forEach((a, index) => {
         if (matches(a.title, a.name, modName)) items.push({ kind: "action", a, index, score: score(a.title, "") });
@@ -1176,7 +1210,7 @@ class AscandirConfig extends ApplicationV2 {
 
   #buildRow(s, terms, { showScope = false } = {}) {
     const key = settingKey(s);
-    const saved = game.settings.get(s.namespace, s.key);
+    const saved = getSetting(s);
     const isDirty = this.dirty.has(key);
     const value = isDirty ? this.dirty.get(key) : saved;
     const inputId = `am-f-${key.replace(/[^a-z0-9_-]/gi, "_")}`;
@@ -1186,7 +1220,7 @@ class AscandirConfig extends ApplicationV2 {
     const scope = scopeOf(s);
     row.innerHTML = `
       <div class="am-label">
-        <label for="${inputId}">${hl(loc(s.name) || s.key, terms)}</label>
+        <label for="${inputId}">${hl(loc(s.name) || shortKeyOf(s), terms)}</label>
         <span class="am-tags">
           <span class="am-dirty-tag"${isDirty ? "" : " hidden"}><i class="fa-solid fa-pen" aria-hidden="true"></i> Geändert</span>
           ${showScope ? `<span class="am-tag"><i class="${scope.icon}" aria-hidden="true"></i> ${scope.short}</span>` : ""}
@@ -1228,11 +1262,11 @@ class AscandirConfig extends ApplicationV2 {
     row.className = "am-row am-row-menu";
     row.innerHTML = `
       <div class="am-label">
-        <span class="am-label-text">${hl(loc(m.name) || loc(m.label) || m.key, terms)}</span>
+        <span class="am-label-text">${hl(loc(m.name) || loc(m.label) || shortKeyOf(m), terms)}</span>
         ${m.hint ? `<p class="am-hint">${hl(loc(m.hint), terms)}</p>` : ""}
       </div>
       <div class="am-field">
-        <button type="button" class="am-btn" data-am="openMenu" data-key="${esc(`${m.namespace}.${m.key}`)}">
+        <button type="button" class="am-btn" data-am="openMenu" data-key="${esc(fullKeyOf(m))}">
           <i class="${esc(m.icon || "fa-solid fa-sliders")}" aria-hidden="true"></i> ${esc(loc(m.label) || "Öffnen")}</button>
       </div>
       <div class="am-row-actions"></div>`;
@@ -1262,12 +1296,12 @@ class AscandirConfig extends ApplicationV2 {
     if (t.classList?.contains("am-shown")) return this.#toggleShown(t);
     const row = t.closest?.(".am-row[data-key]");
     if (!row) return;
-    const s = game.settings.settings.get(row.dataset.key);
+    const s = findSetting(row.dataset.key);
     if (!s) return;
     const input = row.querySelector(".am-field > *");
     let value;
     try { value = readInput(input, s); } catch (err) { return; }
-    const saved = game.settings.get(s.namespace, s.key);
+    const saved = getSetting(s);
     const isDirty = !sameValue(value, saved);
     if (isDirty) this.dirty.set(row.dataset.key, value);
     else this.dirty.delete(row.dataset.key);
@@ -1300,10 +1334,10 @@ class AscandirConfig extends ApplicationV2 {
 
   /** Eine Zeile (wo auch immer sie gerade steht) auf einen Wert setzen. */
   #setRowValue(key, value) {
-    const s = game.settings.settings.get(key);
+    const s = findSetting(key);
     const row = this.element?.querySelector(`.am-row[data-key="${CSS.escape(key)}"]`);
     if (!s) return;
-    const saved = game.settings.get(s.namespace, s.key);
+    const saved = getSetting(s);
     if (sameValue(value, saved)) this.dirty.delete(key);
     else this.dirty.set(key, value);
     if (row) row.replaceWith(this.#buildRow(s, termsOf(this.query), { showScope: !!this.query }));
@@ -1329,14 +1363,14 @@ class AscandirConfig extends ApplicationV2 {
 
   static #onRevertRow(event, target) {
     const key = target.dataset.key;
-    const s = game.settings.settings.get(key);
-    if (s) this.#setRowValue(key, game.settings.get(s.namespace, s.key));
+    const s = findSetting(key);
+    if (s) this.#setRowValue(key, getSetting(s));
     this.#refreshChrome();
   }
 
   static #onDefaultRow(event, target) {
     const key = target.dataset.key;
-    const s = game.settings.settings.get(key);
+    const s = findSetting(key);
     if (s) this.#setRowValue(key, defaultOf(s));
     this.#refreshChrome();
   }
@@ -1355,8 +1389,9 @@ class AscandirConfig extends ApplicationV2 {
   }
 
   static #onOpenMenu(event, target) {
-    const menu = game.settings.menus.get(target.dataset.key);
+    const menu = findMenu(target.dataset.key);
     if (menu) openMenu(menu);
+    else ui.notifications.error(`Einstellungs-Menü „${target.dataset.key}“ nicht gefunden.`);
   }
 
   static #onRunTool(event, target) {
@@ -1402,10 +1437,10 @@ class AscandirConfig extends ApplicationV2 {
     let saved = 0;
     const failed = [];
     for (const [key, value] of Array.from(this.dirty.entries())) {
-      const s = game.settings.settings.get(key);
+      const s = findSetting(key);
       if (!s) { this.dirty.delete(key); continue; }
       try {
-        await game.settings.set(s.namespace, s.key, value);
+        await setSetting(s, value);
         this.dirty.delete(key);
         saved++;
         if (s.requiresReload) {
@@ -1414,7 +1449,7 @@ class AscandirConfig extends ApplicationV2 {
         }
       } catch (err) {
         console.error(`${ID} | ${key} konnte nicht gespeichert werden`, err);
-        failed.push(loc(s.name) || s.key);
+        failed.push(loc(s.name) || shortKeyOf(s));
       }
     }
     if (failed.length) ui.notifications.error(`Nicht gespeichert: ${failed.join(", ")}. Die Änderungen bleiben markiert.`);
@@ -1442,7 +1477,7 @@ async function confirmDialog(title, content) {
 /*  Einstellungen lesen / anzeigen              */
 /* -------------------------------------------- */
 
-const settingKey = (s) => `${s.namespace}.${s.key}`;
+const settingKey = (s) => fullKeyOf(s);
 
 function canEdit(s) {
   if (!s.config) return false;
@@ -1452,7 +1487,7 @@ function canEdit(s) {
 
 function settingsOf(modId) {
   return Array.from(game.settings.settings.values())
-    .filter((s) => s.namespace === modId && canEdit(s) && s.key !== "hiddenModules");
+    .filter((s) => s.namespace === modId && canEdit(s) && shortKeyOf(s) !== "hiddenModules");
 }
 
 function defaultOf(s) {
