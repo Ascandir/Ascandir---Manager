@@ -182,6 +182,7 @@ function openMenu(menu) {
     const app = new App();
     // { force: true } öffnet ApplicationV2 sicher; bei alten Applications ist ein Objekt ebenfalls „wahr“ (= force)
     const p = app.render({ force: true });
+    Promise.resolve(p).then(() => app.bringToFront?.()).catch(() => {});
     p?.catch?.((err) => {
       console.error(`${ID} | Menü konnte nicht geöffnet werden`, menu, err);
       ui.notifications.error(`„${loc(menu.name) || menu.key}“ konnte nicht geöffnet werden: ${err?.message ?? err}`);
@@ -633,7 +634,11 @@ class AscandirConfig extends ApplicationV2 {
     classes: ["ascandir-manager"],
     window: { title: "Ascandir Manager", icon: "ascandir-rune", resizable: true },
     position: { width: 940, height: 700 },
-    actions: {
+    actions: {}
+  };
+
+  /** Klick-Aktionen des Fensters (eigene Verteilung, siehe _onFirstRender) */
+  static #HANDLERS = {
       select: AscandirConfig.#onSelect,
       save: AscandirConfig.#onSave,
       discard: AscandirConfig.#onDiscard,
@@ -646,7 +651,6 @@ class AscandirConfig extends ApplicationV2 {
       moduleManagement: AscandirConfig.#onModuleManagement,
       copyManifest: AscandirConfig.#onCopyManifest,
       refreshCatalog: AscandirConfig.#onRefreshCatalog
-    }
   };
 
   /* ---------- Aufbau ---------- */
@@ -667,7 +671,7 @@ class AscandirConfig extends ApplicationV2 {
           <i class="fa-solid fa-magnifying-glass am-search-icon" aria-hidden="true"></i>
           <input type="search" class="am-search-input" value="${esc(this.query)}" autocomplete="off" spellcheck="false"
             aria-label="Einstellungen aller Ascandir-Module durchsuchen" placeholder="Einstellung suchen, z. B. Lautstärke, Sichtkegel, Rationen …">
-          <button type="button" class="am-icon-btn am-search-clear" data-action="clearSearch" aria-label="Suche leeren" data-tooltip="Suche leeren"${this.query ? "" : " hidden"}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+          <button type="button" class="am-icon-btn am-search-clear" data-am="clearSearch" aria-label="Suche leeren" data-tooltip="Suche leeren"${this.query ? "" : " hidden"}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
           <kbd class="am-kbd" aria-hidden="true">Strg + F</kbd>
         </div>
         <p class="am-search-meta" aria-live="polite"></p>
@@ -679,12 +683,17 @@ class AscandirConfig extends ApplicationV2 {
       <footer class="am-foot">
         <p class="am-status" aria-live="polite"></p>
         <div class="am-foot-actions">
-          <button type="button" class="am-btn" data-action="discard">Änderungen verwerfen</button>
-          <button type="button" class="am-btn am-btn-primary" data-action="save"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Speichern</button>
+          <button type="button" class="am-btn" data-am="discard">Änderungen verwerfen</button>
+          <button type="button" class="am-btn am-btn-primary" data-am="save"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Speichern</button>
         </div>
       </footer>`;
-    this.#fillSide(el.querySelector(".am-side"), mods);
-    this.#fillMain(el.querySelector(".am-main"), mods);
+    try { this.#fillSide(el.querySelector(".am-side"), mods); } catch (err) { reportError(err); }
+    try {
+      this.#fillMain(el.querySelector(".am-main"), mods);
+    } catch (err) {
+      reportError(err);
+      el.querySelector(".am-main").innerHTML = `<div class="am-state"><h2>Dieses Modul konnte nicht angezeigt werden</h2><p>${esc(err?.message ?? err)}</p></div>`;
+    }
     this.#fillMeta(el, mods);
     this.#fillFooter(el);
     return el;
@@ -704,11 +713,18 @@ class AscandirConfig extends ApplicationV2 {
     }
   }
 
+  #safeFillSide() {
+    const root = this.element;
+    if (!root) return;
+    if (this.#pointerDown) { this.#pendingSide = true; return; }
+    try { this.#fillSide(root.querySelector(".am-side"), ascandirModules()); } catch (err) { reportError(err); }
+  }
+
   #onCatalog = () => {
     const root = this.element;
     if (!root || !this.rendered) return;
     const mods = ascandirModules();
-    this.#fillSide(root.querySelector(".am-side"), mods);
+    this.#safeFillSide();
     // Hauptbereich nur neu aufbauen, wenn gerade nicht in ein Feld getippt wird
     const main = root.querySelector(".am-main");
     if (!main.contains(document.activeElement) || document.activeElement === main) {
@@ -719,8 +735,40 @@ class AscandirConfig extends ApplicationV2 {
     this.#fillMeta(root, mods);
   };
 
+  #pointerDown = false;
+  #pendingSide = false;
+
   _onFirstRender(context, options) {
     super._onFirstRender?.(context, options);
+    const root = this.element;
+    root.addEventListener("click", (ev) => {
+      const t = ev.target.closest?.("[data-am]");
+      if (!t || !root.contains(t) || t.disabled) return;
+      const fn = AscandirConfig.#HANDLERS[t.dataset.am];
+      if (!fn) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      try {
+        const r = fn.call(this, ev, t);
+        if (r instanceof Promise) r.catch((err) => reportError(err));
+      } catch (err) {
+        reportError(err);
+      }
+    });
+    // Seitenleiste nie unter einem gedrückten Mausknopf ersetzen – sonst verpufft der Klick
+    root.addEventListener("pointerdown", () => { this.#pointerDown = true; }, true);
+    window.addEventListener("pointerup", () => {
+      this.#pointerDown = false;
+      if (this.#pendingSide) { this.#pendingSide = false; setTimeout(() => this.#safeFillSide(), 0); }
+    }, true);
+    root.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+        ev.preventDefault();
+        const input = root.querySelector(".am-search-input");
+        input?.focus();
+        input?.select();
+      }
+    });
     catalog.listeners.add(this.#onCatalog);
     loadCatalog();
     setTimeout(() => this.element?.querySelector(".am-search-input")?.focus(), 50);
@@ -740,13 +788,6 @@ class AscandirConfig extends ApplicationV2 {
         ev.stopPropagation();
         input.value = "";
         this.#setQuery("");
-      }
-    });
-    root.addEventListener("keydown", (ev) => {
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
-        ev.preventDefault();
-        input?.focus();
-        input?.select();
       }
     });
     const main = root.querySelector(".am-main");
@@ -785,9 +826,29 @@ class AscandirConfig extends ApplicationV2 {
   #refreshChrome() {
     const root = this.element;
     if (!root) return;
-    const mods = ascandirModules();
-    this.#fillSide(root.querySelector(".am-side"), mods);
+    this.#safeFillSide();
     this.#fillFooter(root);
+  }
+
+  /** Seitenleiste, Hauptbereich und Fußleiste direkt neu aufbauen (Suchfeld bleibt stehen). */
+  #rebuild({ keepScroll = false } = {}) {
+    const root = this.element;
+    if (!root) return this.render({ force: true });
+    const mods = ascandirModules();
+    const main = root.querySelector(".am-main");
+    const scroll = main.scrollTop;
+    root.querySelector(".am-search-clear").hidden = !this.query;
+    this.#safeFillSide();
+    try {
+      this.#fillMain(main, mods);
+    } catch (err) {
+      reportError(err);
+      main.innerHTML = `<div class="am-state"><h2>Dieses Modul konnte nicht angezeigt werden</h2><p>${esc(err?.message ?? err)}</p></div>`;
+    }
+    main.scrollTop = keepScroll ? scroll : 0;
+    this.#fillMeta(root, mods);
+    this.#fillFooter(root);
+    root.querySelector(".am-mod.is-selected")?.scrollIntoView?.({ block: "nearest" });
   }
 
   /* ---------- Seitenleiste ---------- */
@@ -799,6 +860,12 @@ class AscandirConfig extends ApplicationV2 {
   }
 
   #fillSide(side, mods) {
+    const sideScroll = side.scrollTop;
+    this.#fillSideInner(side, mods);
+    side.scrollTop = sideScroll;
+  }
+
+  #fillSideInner(side, mods) {
     const hits = this.query ? this.#searchResults(mods).counts : null;
     const hidden = hiddenModules();
     const item = (m) => {
@@ -811,7 +878,7 @@ class AscandirConfig extends ApplicationV2 {
       if (m.active && hidden.has(m.id)) meta.push("nicht in der Leiste");
       return `
         <li>
-          <button type="button" class="am-mod${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-action="select" data-module="${esc(m.id)}"
+          <button type="button" class="am-mod${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-am="select" data-module="${esc(m.id)}"
             ${selected ? 'aria-current="true"' : ""} title="${esc(m.title)}">
             <i class="${moduleIcon(m)} am-mod-icon" aria-hidden="true"></i>
             <span class="am-mod-text">
@@ -832,7 +899,7 @@ class AscandirConfig extends ApplicationV2 {
       const hitCount = hits?.get(key) ?? 0;
       return `
         <li>
-          <button type="button" class="am-mod am-mod-missing${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-action="select" data-module="${esc(key)}"
+          <button type="button" class="am-mod am-mod-missing${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-am="select" data-module="${esc(key)}"
             ${selected ? 'aria-current="true"' : ""} title="${esc(c.title)}">
             <i class="${moduleIcon(c)} am-mod-icon" aria-hidden="true"></i>
             <span class="am-mod-text">
@@ -845,12 +912,12 @@ class AscandirConfig extends ApplicationV2 {
     };
     const catalogHead = `
       <h2 class="am-side-head">Nicht installiert <span class="am-side-count">${catalog.status === "ready" ? missing.length : ""}</span>
-        <button type="button" class="am-icon-btn am-side-refresh" data-action="refreshCatalog" aria-label="Liste von GitHub neu laden" data-tooltip="Von GitHub neu laden"${catalog.status === "loading" ? " disabled" : ""}>
+        <button type="button" class="am-icon-btn am-side-refresh" data-am="refreshCatalog" aria-label="Liste von GitHub neu laden" data-tooltip="Von GitHub neu laden"${catalog.status === "loading" ? " disabled" : ""}>
           <i class="fa-solid fa-rotate${catalog.status === "loading" ? " fa-spin" : ""}" aria-hidden="true"></i></button>
       </h2>`;
     let catalogBody = "";
     if ((catalog.status === "loading" || catalog.status === "idle") && !catalog.items.length) catalogBody = `<p class="am-empty-small">Wird von GitHub geladen …</p>`;
-    else if (catalog.status === "error" && !catalog.items.length) catalogBody = `<p class="am-empty-small">${esc(catalog.error)} <button type="button" class="am-link" data-action="refreshCatalog">Erneut versuchen</button></p>`;
+    else if (catalog.status === "error" && !catalog.items.length) catalogBody = `<p class="am-empty-small">${esc(catalog.error)} <button type="button" class="am-link" data-am="refreshCatalog">Erneut versuchen</button></p>`;
     else if (catalog.items.length && !missing.length) catalogBody = `<p class="am-empty-small">Du hast alle Ascandir-Module installiert.</p>`;
     else catalogBody = `<ul class="am-list am-list-missing">${missing.map(catItem).join("")}</ul>`;
     if (!mods.length && !catalog.items.length && catalog.status !== "loading") {
@@ -955,7 +1022,7 @@ class AscandirConfig extends ApplicationV2 {
         <div class="am-state">
           <h2>Nichts gefunden für „${esc(this.query)}“</h2>
           <p>Gesucht wird in den Einstellungen aller aktiven Ascandir-Module und in den noch nicht installierten Modulen. Versuch ein kürzeres oder anderes Wort.</p>
-          <button type="button" class="am-btn" data-action="clearSearch">Suche leeren</button>
+          <button type="button" class="am-btn" data-am="clearSearch">Suche leeren</button>
         </div>`;
       return wrap;
     }
@@ -965,7 +1032,7 @@ class AscandirConfig extends ApplicationV2 {
       sec.innerHTML = `
         <header class="am-result-head">
           <h2><i class="${moduleIcon(g.mod)}" aria-hidden="true"></i> ${hl(shortTitle(g.mod), terms)}${g.catalog ? ` <span class="am-tag">nicht installiert</span>` : ""}</h2>
-          <button type="button" class="am-link" data-action="select" data-module="${esc(g.catalog ? `catalog:${g.mod.id}` : g.mod.id)}">${g.catalog ? "Ansehen" : "Modul öffnen"} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+          <button type="button" class="am-link" data-am="select" data-module="${esc(g.catalog ? `catalog:${g.mod.id}` : g.mod.id)}">${g.catalog ? "Ansehen" : "Modul öffnen"} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
         </header>`;
       const list = document.createElement("div");
       list.className = "am-rows";
@@ -1008,7 +1075,7 @@ class AscandirConfig extends ApplicationV2 {
           <label for="am-manifest-${esc(c.id)}">Manifest-URL</label>
           <div class="am-manifest-row">
             <input type="text" id="am-manifest-${esc(c.id)}" readonly value="${esc(c.manifest)}">
-            <button type="button" class="am-btn am-btn-primary" data-action="copyManifest" data-url="${esc(c.manifest)}"><i class="fa-solid fa-copy" aria-hidden="true"></i> <span class="am-copy-label">Kopieren</span></button>
+            <button type="button" class="am-btn am-btn-primary" data-am="copyManifest" data-url="${esc(c.manifest)}"><i class="fa-solid fa-copy" aria-hidden="true"></i> <span class="am-copy-label">Kopieren</span></button>
           </div>
         </div>` : `<p class="am-hint">Dieses Modul hat noch keine Manifest-URL – sieh auf GitHub nach.</p>`}
         <ol class="am-steps">
@@ -1049,7 +1116,7 @@ class AscandirConfig extends ApplicationV2 {
         <div class="am-state am-state-inline">
           <h3>Dieses Modul ist installiert, aber in dieser Welt nicht aktiviert.</h3>
           <p>Aktiviere es in der Modulverwaltung, dann erscheinen hier seine Einstellungen.</p>
-          ${game.user.isGM ? `<button type="button" class="am-btn" data-action="moduleManagement"><i class="fa-solid fa-cube" aria-hidden="true"></i> Modulverwaltung öffnen</button>` : ""}
+          ${game.user.isGM ? `<button type="button" class="am-btn" data-am="moduleManagement"><i class="fa-solid fa-cube" aria-hidden="true"></i> Modulverwaltung öffnen</button>` : ""}
         </div>`);
       return wrap;
     }
@@ -1061,7 +1128,7 @@ class AscandirConfig extends ApplicationV2 {
       sec.innerHTML = `<h3 class="am-section-head">Schnellzugriff</h3>
         <div class="am-actions">${actions.map((a, i) => {
           const pressed = a.toggle ? !!(typeof a.active === "function" ? safeCall(a.active) : a.active) : null;
-          return `<button type="button" class="am-btn am-btn-quiet" data-action="runTool" data-module="${esc(mod.id)}" data-index="${i}"${pressed === null ? "" : ` aria-pressed="${pressed}"`}>
+          return `<button type="button" class="am-btn am-btn-quiet" data-am="runTool" data-module="${esc(mod.id)}" data-index="${i}"${pressed === null ? "" : ` aria-pressed="${pressed}"`}>
             <i class="${esc(a.icon || moduleIcon(mod))}" aria-hidden="true"></i> ${esc(a.title)}${pressed === null ? "" : `<span class="am-state-tag">${pressed ? "an" : "aus"}</span>`}</button>`;
         }).join("")}</div>`;
       wrap.append(sec);
@@ -1096,7 +1163,7 @@ class AscandirConfig extends ApplicationV2 {
     if (settings.length) {
       wrap.insertAdjacentHTML("beforeend", `
         <div class="am-module-foot">
-          <button type="button" class="am-btn am-btn-quiet" data-action="resetModule" data-module="${esc(mod.id)}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Alle auf Standard setzen</button>
+          <button type="button" class="am-btn am-btn-quiet" data-am="resetModule" data-module="${esc(mod.id)}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Alle auf Standard setzen</button>
           <span class="am-hint">Trägt nur die Standardwerte ein – übernommen wird erst mit „Speichern“.</span>
         </div>`);
     } else if (!menus.length && !actions.length) {
@@ -1152,8 +1219,8 @@ class AscandirConfig extends ApplicationV2 {
     if (tag) tag.hidden = !isDirty;
     const atDefault = sameValue(value, defaultOf(s));
     box.innerHTML = `
-      ${isDirty ? `<button type="button" class="am-icon-btn" data-action="revertRow" data-key="${esc(row.dataset.key)}" aria-label="Änderung zurücknehmen" data-tooltip="Änderung zurücknehmen"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i></button>` : ""}
-      ${atDefault ? "" : `<button type="button" class="am-icon-btn" data-action="defaultRow" data-key="${esc(row.dataset.key)}" aria-label="Standardwert eintragen" data-tooltip="Standardwert eintragen"><i class="fa-solid fa-eraser" aria-hidden="true"></i></button>`}`;
+      ${isDirty ? `<button type="button" class="am-icon-btn" data-am="revertRow" data-key="${esc(row.dataset.key)}" aria-label="Änderung zurücknehmen" data-tooltip="Änderung zurücknehmen"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i></button>` : ""}
+      ${atDefault ? "" : `<button type="button" class="am-icon-btn" data-am="defaultRow" data-key="${esc(row.dataset.key)}" aria-label="Standardwert eintragen" data-tooltip="Standardwert eintragen"><i class="fa-solid fa-eraser" aria-hidden="true"></i></button>`}`;
   }
 
   #buildMenuRow(m, terms) {
@@ -1165,7 +1232,7 @@ class AscandirConfig extends ApplicationV2 {
         ${m.hint ? `<p class="am-hint">${hl(loc(m.hint), terms)}</p>` : ""}
       </div>
       <div class="am-field">
-        <button type="button" class="am-btn" data-action="openMenu" data-key="${esc(`${m.namespace}.${m.key}`)}">
+        <button type="button" class="am-btn" data-am="openMenu" data-key="${esc(`${m.namespace}.${m.key}`)}">
           <i class="${esc(m.icon || "fa-solid fa-sliders")}" aria-hidden="true"></i> ${esc(loc(m.label) || "Öffnen")}</button>
       </div>
       <div class="am-row-actions"></div>`;
@@ -1181,7 +1248,7 @@ class AscandirConfig extends ApplicationV2 {
         <span class="am-tags"><span class="am-tag"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Aktion</span></span>
       </div>
       <div class="am-field">
-        <button type="button" class="am-btn" data-action="runTool" data-module="${esc(mod.id)}" data-index="${index}">
+        <button type="button" class="am-btn" data-am="runTool" data-module="${esc(mod.id)}" data-index="${index}">
           <i class="${esc(a.icon || moduleIcon(mod))}" aria-hidden="true"></i> Ausführen</button>
       </div>
       <div class="am-row-actions"></div>`;
@@ -1219,8 +1286,8 @@ class AscandirConfig extends ApplicationV2 {
 
   #fillFooter(root) {
     const status = root.querySelector(".am-status");
-    const save = root.querySelector('[data-action="save"]');
-    const discard = root.querySelector('[data-action="discard"]');
+    const save = root.querySelector('[data-am="save"]');
+    const discard = root.querySelector('[data-am="discard"]');
     const n = this.dirty.size;
     const modCount = new Set(Array.from(this.dirty.keys()).map((k) => k.split(".")[0])).size;
     status.innerHTML = n
@@ -1251,7 +1318,7 @@ class AscandirConfig extends ApplicationV2 {
       const input = this.element.querySelector(".am-search-input");
       if (input) input.value = "";
     }
-    this.render();
+    this.#rebuild();
   }
 
   static #onClearSearch() {
@@ -1284,7 +1351,7 @@ class AscandirConfig extends ApplicationV2 {
   static #onDiscard() {
     if (!this.dirty.size) return;
     this.dirty.clear();
-    this.render();
+    this.#rebuild({ keepScroll: true });
   }
 
   static #onOpenMenu(event, target) {
@@ -1300,7 +1367,7 @@ class AscandirConfig extends ApplicationV2 {
       const next = !(typeof def.active === "function" ? safeCall(def.active) : def.active);
       Promise.resolve(safeCall(def.onClick ?? def.onChange, next)).then(() => {
         refreshControls();
-        if (!this.query) this.render();
+        if (!this.query) this.#rebuild({ keepScroll: true });
       });
     } else safeCall(def.onClick ?? def.onChange, event);
   }
@@ -1353,7 +1420,7 @@ class AscandirConfig extends ApplicationV2 {
     if (failed.length) ui.notifications.error(`Nicht gespeichert: ${failed.join(", ")}. Die Änderungen bleiben markiert.`);
     else ui.notifications.info(saved === 1 ? "1 Einstellung gespeichert." : `${saved} Einstellungen gespeichert.`);
     refreshControls();
-    this.render();
+    this.#rebuild({ keepScroll: true });
     if (reloadWorld || reloadClient) {
       const SC = foundry.applications.settings?.SettingsConfig;
       if (SC?.reloadConfirm) await SC.reloadConfirm({ world: reloadWorld });
