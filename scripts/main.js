@@ -54,7 +54,7 @@ function shortTitle(mod) {
 }
 
 const MODULE_ICONS = {
-  [ID]: "fa-solid fa-dragon",
+  [ID]: "ascandir-rune",
   "ascandir-combat-hud": "fa-solid fa-shield-halved",
   "ascandir-dnd5e-action-economy": "fa-solid fa-gears",
   "ascandir-dnd5e-combat-carousel": "fa-solid fa-arrows-spin",
@@ -74,7 +74,11 @@ const MODULE_ICONS = {
   "ascandir-performance-analyst": "fa-solid fa-gauge-high",
   "ascandir-token-hud-folders": "fa-solid fa-folder-tree",
   "ascandir-token-soundboard": "fa-solid fa-volume-high",
-  "ascandir-yourturn": "fa-solid fa-hourglass-half"
+  "ascandir-yourturn": "fa-solid fa-hourglass-half",
+  "ascandir-dnd5e-character-creator": "fa-solid fa-user-plus",
+  "ascandir-kompendium-importer": "fa-solid fa-book-atlas",
+  "ascandir-chat-autoscroll": "fa-solid fa-comments",
+  "ascandir-pf1e-pathcompanion-importer": "fa-solid fa-file-import"
 };
 const moduleIcon = (mod) => MODULE_ICONS[mod?.id] ?? "fa-solid fa-puzzle-piece";
 
@@ -293,7 +297,7 @@ function onGetSceneControlButtons(controls) {
   controls[CONTROL] = {
     name: CONTROL,
     title: "Ascandir",
-    icon: "fa-solid fa-dragon",
+    icon: "ascandir-rune",
     order: 10000, // ganz unten, unter allen anderen Gruppen
     visible: Object.keys(tools).length > 1,
     activeTool: "select",
@@ -347,7 +351,7 @@ function onRenderSettings(app, html) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = `${configure.className} ascandir-manager-settings-btn`.trim();
-  btn.innerHTML = `<i class="fa-solid fa-dragon"></i> Ascandir Manager`;
+  btn.innerHTML = `<i class="ascandir-rune" aria-hidden="true"></i> Ascandir Manager`;
   btn.addEventListener("click", (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
@@ -437,6 +441,131 @@ function onRenderSettingsConfig(app, html) {
 /*  Konfigurationsfenster                       */
 /* -------------------------------------------- */
 
+/* -------------------------------------------- */
+/*  Katalog: alle Ascandir-Module auf GitHub     */
+/* -------------------------------------------- */
+
+const GH_OWNER = "Ascandir";
+const CATALOG_STORE = `${ID}.catalog.v1`;
+const CATALOG_TTL = 6 * 60 * 60 * 1000;
+/** Rückfallebene, falls die GitHub-API nicht antwortet (Rate-Limit o. Ä.). */
+const KNOWN_REPOS = [
+  "Ascandir---Groupoverview", "Ascandir---Feat-Skill-Fixes", "Ascandir---Combat-HUD", "Ascandir---DnD5e-Rest-Manager",
+  "Ascandir---DnD5e-Spoils-Skullduggery", "Ascandir---DnD5e-NPC-Behavior-Automation", "Ascandir---DnD5e-InventoryDoll",
+  "Ascandir---Token-Soundboard", "Ascandir---PF1e-Pathcompanion-Importer", "Ascandir---YourTurn",
+  "Ascandir---DnD5e-Persistent-Thrown-Weapons-Items", "Ascandir---Mounting", "Ascandir---DnD5e-Stealth-n-Vision",
+  "Ascandir---Music-Switcher", "Ascandir---Token-HUD-Folders", "Ascandir---Performance-Analyst",
+  "Ascandir---DnD5e-Combat-Carousel", "Ascandir---DnD5e-Lootplacement", "Ascandir---DnD5e-Movement-Options",
+  "Ascandir---DnD5e-Missionboard", "Ascandir---DnD5e-Automations", "Ascandir---Manager",
+  "Ascandir---Character-Creator-v0.1.0", "Ascandir---Kompendium-Importer", "Ascandir---Chat-Autoscroll"
+].map((name) => ({ name, default_branch: "main", html_url: `https://github.com/${GH_OWNER}/${name}` }));
+
+const catalog = { status: "idle", items: [], at: 0, error: null, listeners: new Set() };
+
+function catalogNotify() {
+  for (const fn of catalog.listeners) { try { fn(); } catch (err) { console.warn(err); } }
+}
+
+function readCatalogCache() {
+  try {
+    const raw = window.localStorage?.getItem(CATALOG_STORE);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) { return null; }
+}
+
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.json();
+}
+
+/** Alle Repos des Kontos holen; jedes Repo mit gültiger module.json zählt als Foundry-Modul. */
+async function loadCatalog({ force = false } = {}) {
+  if (catalog.status === "loading") return;
+  if (!force) {
+    const cached = readCatalogCache();
+    if (cached?.items && Date.now() - cached.at < CATALOG_TTL) {
+      Object.assign(catalog, { status: "ready", items: cached.items, at: cached.at, error: null });
+      return catalogNotify();
+    }
+  }
+  catalog.status = "loading";
+  catalog.error = null;
+  catalogNotify();
+  let repos;
+  try {
+    repos = (await fetchJson(`https://api.github.com/users/${GH_OWNER}/repos?per_page=100&type=owner&sort=pushed`))
+      .filter((r) => !r.fork && !r.archived && !r.private);
+  } catch (err) {
+    console.warn(`${ID} | GitHub-Liste nicht erreichbar, nutze bekannte Repos`, err);
+    repos = KNOWN_REPOS;
+  }
+  const items = [];
+  const queue = [...repos];
+  const worker = async () => {
+    while (queue.length) {
+      const repo = queue.shift();
+      try {
+        const mj = await fetchJson(`https://raw.githubusercontent.com/${GH_OWNER}/${repo.name}/${repo.default_branch || "main"}/module.json`);
+        if (!mj?.id || !mj?.title || !(mj.esmodules || mj.scripts || mj.compatibility)) continue;
+        items.push({
+          id: mj.id,
+          title: mj.title,
+          version: mj.version ?? "",
+          description: mj.description ?? repo.description ?? "",
+          manifest: mj.manifest ?? "",
+          url: repo.html_url ?? mj.url ?? "",
+          minimum: mj.compatibility?.minimum ?? null,
+          maximum: mj.compatibility?.maximum ?? null,
+          systems: (mj.relationships?.systems ?? []).map((s) => s.id).filter(Boolean)
+        });
+      } catch (err) { /* kein Foundry-Modul oder nicht erreichbar */ }
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (!items.length) {
+    Object.assign(catalog, { status: "error", error: "GitHub ist gerade nicht erreichbar." });
+    return catalogNotify();
+  }
+  items.sort((a, b) => shortTitle(a).localeCompare(shortTitle(b), "de"));
+  Object.assign(catalog, { status: "ready", items, at: Date.now() });
+  try { window.localStorage?.setItem(CATALOG_STORE, JSON.stringify({ items, at: catalog.at })); } catch (err) { /* egal */ }
+  catalogNotify();
+}
+
+/** Katalog-Einträge, die nicht installiert sind. */
+const notInstalled = () => catalog.items.filter((c) => !game.modules.get(c.id));
+const catalogEntry = (id) => catalog.items.find((c) => c.id === id);
+
+/** Neuere Version auf GitHub als installiert? */
+function updateFor(mod) {
+  const c = catalogEntry(mod.id);
+  if (!c?.version || !mod.version) return null;
+  const newer = foundry.utils?.isNewerVersion?.(c.version, mod.version);
+  return newer ? c.version : null;
+}
+
+/** Hinweise zur Kompatibilität eines nicht installierten Moduls. */
+function compatNotes(c) {
+  const notes = [];
+  const gen = Number(game.release?.generation ?? String(game.version ?? "").split(".")[0]);
+  const min = Number(String(c.minimum ?? "").split(".")[0]);
+  const max = Number(String(c.maximum ?? "").split(".")[0]);
+  if (gen && min && gen < min) notes.push(`Benötigt Foundry v${min}`);
+  if (gen && max && gen > max) notes.push(`Nur bis Foundry v${max}`);
+  if (c.systems.length && game.system?.id && !c.systems.includes(game.system.id)) notes.push(`Für ${c.systems.join(", ")} (diese Welt: ${game.system.id})`);
+  return notes;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 const { ApplicationV2 } = foundry.applications.api;
 
 const SCOPES = [
@@ -502,7 +631,7 @@ class AscandirConfig extends ApplicationV2 {
     id: "ascandir-manager-config",
     tag: "div",
     classes: ["ascandir-manager"],
-    window: { title: "Ascandir Manager", icon: "fa-solid fa-dragon", resizable: true },
+    window: { title: "Ascandir Manager", icon: "ascandir-rune", resizable: true },
     position: { width: 940, height: 700 },
     actions: {
       select: AscandirConfig.#onSelect,
@@ -514,7 +643,9 @@ class AscandirConfig extends ApplicationV2 {
       resetModule: AscandirConfig.#onResetModule,
       openMenu: AscandirConfig.#onOpenMenu,
       runTool: AscandirConfig.#onRunTool,
-      moduleManagement: AscandirConfig.#onModuleManagement
+      moduleManagement: AscandirConfig.#onModuleManagement,
+      copyManifest: AscandirConfig.#onCopyManifest,
+      refreshCatalog: AscandirConfig.#onRefreshCatalog
     }
   };
 
@@ -522,7 +653,8 @@ class AscandirConfig extends ApplicationV2 {
 
   async _prepareContext() {
     const mods = ascandirModules();
-    if (!mods.some((m) => m.id === this.selected)) this.selected = (mods.find((m) => m.active && m.id !== ID) ?? mods[0])?.id ?? null;
+    const isCatalog = String(this.selected ?? "").startsWith("catalog:") && catalogEntry(this.selected.slice(8));
+    if (!isCatalog && !mods.some((m) => m.id === this.selected)) this.selected = (mods.find((m) => m.active && m.id !== ID) ?? mods[0])?.id ?? null;
     return { mods };
   }
 
@@ -572,8 +704,25 @@ class AscandirConfig extends ApplicationV2 {
     }
   }
 
+  #onCatalog = () => {
+    const root = this.element;
+    if (!root || !this.rendered) return;
+    const mods = ascandirModules();
+    this.#fillSide(root.querySelector(".am-side"), mods);
+    // Hauptbereich nur neu aufbauen, wenn gerade nicht in ein Feld getippt wird
+    const main = root.querySelector(".am-main");
+    if (!main.contains(document.activeElement) || document.activeElement === main) {
+      const scroll = main.scrollTop;
+      this.#fillMain(main, mods);
+      main.scrollTop = scroll;
+    }
+    this.#fillMeta(root, mods);
+  };
+
   _onFirstRender(context, options) {
     super._onFirstRender?.(context, options);
+    catalog.listeners.add(this.#onCatalog);
+    loadCatalog();
     setTimeout(() => this.element?.querySelector(".am-search-input")?.focus(), 50);
   }
 
@@ -614,6 +763,7 @@ class AscandirConfig extends ApplicationV2 {
       if (!ok) return this;
       this.dirty.clear();
     }
+    catalog.listeners.delete(this.#onCatalog);
     return super.close(options);
   }
 
@@ -656,6 +806,8 @@ class AscandirConfig extends ApplicationV2 {
       const dirty = this.#dirtyCount(m.id);
       const hitCount = hits?.get(m.id) ?? 0;
       const meta = [`v${m.version}`];
+      const upd = updateFor(m);
+      if (upd) meta.push(`Update v${upd}`);
       if (m.active && hidden.has(m.id)) meta.push("nicht in der Leiste");
       return `
         <li>
@@ -673,15 +825,44 @@ class AscandirConfig extends ApplicationV2 {
     };
     const active = mods.filter((m) => m.active);
     const inactive = mods.filter((m) => !m.active);
-    if (!mods.length) {
-      side.innerHTML = `<p class="am-empty-small">Keine Ascandir-Module installiert.</p>`;
+    const missing = notInstalled();
+    const catItem = (c) => {
+      const key = `catalog:${c.id}`;
+      const selected = !this.query && this.selected === key;
+      const hitCount = hits?.get(key) ?? 0;
+      return `
+        <li>
+          <button type="button" class="am-mod am-mod-missing${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-action="select" data-module="${esc(key)}"
+            ${selected ? 'aria-current="true"' : ""} title="${esc(c.title)}">
+            <i class="${moduleIcon(c)} am-mod-icon" aria-hidden="true"></i>
+            <span class="am-mod-text">
+              <span class="am-mod-title">${esc(shortTitle(c))}</span>
+              <span class="am-mod-meta">v${esc(c.version)}${compatNotes(c).length ? " · nicht passend" : ""}</span>
+            </span>
+            ${hits && hitCount ? `<span class="am-mod-hits"><span class="am-sr">Treffer: </span>${hitCount}</span>` : ""}
+          </button>
+        </li>`;
+    };
+    const catalogHead = `
+      <h2 class="am-side-head">Nicht installiert <span class="am-side-count">${catalog.status === "ready" ? missing.length : ""}</span>
+        <button type="button" class="am-icon-btn am-side-refresh" data-action="refreshCatalog" aria-label="Liste von GitHub neu laden" data-tooltip="Von GitHub neu laden"${catalog.status === "loading" ? " disabled" : ""}>
+          <i class="fa-solid fa-rotate${catalog.status === "loading" ? " fa-spin" : ""}" aria-hidden="true"></i></button>
+      </h2>`;
+    let catalogBody = "";
+    if ((catalog.status === "loading" || catalog.status === "idle") && !catalog.items.length) catalogBody = `<p class="am-empty-small">Wird von GitHub geladen …</p>`;
+    else if (catalog.status === "error" && !catalog.items.length) catalogBody = `<p class="am-empty-small">${esc(catalog.error)} <button type="button" class="am-link" data-action="refreshCatalog">Erneut versuchen</button></p>`;
+    else if (catalog.items.length && !missing.length) catalogBody = `<p class="am-empty-small">Du hast alle Ascandir-Module installiert.</p>`;
+    else catalogBody = `<ul class="am-list am-list-missing">${missing.map(catItem).join("")}</ul>`;
+    if (!mods.length && !catalog.items.length && catalog.status !== "loading") {
+      side.innerHTML = `<p class="am-empty-small">Keine Ascandir-Module installiert.</p>${catalogHead}${catalogBody}`;
       return;
     }
     side.innerHTML = `
       <h2 class="am-side-head">Aktiv <span class="am-side-count">${active.length}</span></h2>
       <ul class="am-list">${active.map(item).join("")}</ul>
       ${inactive.length ? `<h2 class="am-side-head">Nicht aktiv <span class="am-side-count">${inactive.length}</span></h2>
-      <ul class="am-list am-list-inactive">${inactive.map(item).join("")}</ul>` : ""}`;
+      <ul class="am-list am-list-inactive">${inactive.map(item).join("")}</ul>` : ""}
+      ${catalogHead}${catalogBody}`;
   }
 
   /* ---------- Suche ---------- */
@@ -726,8 +907,14 @@ class AscandirConfig extends ApplicationV2 {
       groups.push({ mod, items, titleHit, best });
       counts.set(mod.id, items.length || 1);
     }
+    for (const c of notInstalled()) {
+      if (!matches(c.title, shortTitle(c), c.description)) continue;
+      const sc = score(`${c.title} ${shortTitle(c)}`, c.description);
+      groups.push({ mod: c, catalog: true, items: [], titleHit: true, best: sc - 1 });
+      counts.set(`catalog:${c.id}`, 1);
+    }
     groups.sort((a, b) => b.best - a.best || shortTitle(a.mod).localeCompare(shortTitle(b.mod), "de"));
-    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    const total = groups.reduce((n, g) => n + (g.items.length || 1), 0);
     return { groups, counts, terms, total };
   }
 
@@ -747,6 +934,10 @@ class AscandirConfig extends ApplicationV2 {
   #fillMain(main, mods) {
     main.replaceChildren();
     if (this.query) return main.append(this.#buildSearch(mods));
+    if (String(this.selected).startsWith("catalog:")) {
+      const c = catalogEntry(this.selected.slice(8));
+      if (c) return main.append(this.#buildCatalog(c));
+    }
     const mod = mods.find((m) => m.id === this.selected);
     if (!mod) {
       main.innerHTML = `<div class="am-state"><h2>Keine Ascandir-Module gefunden</h2><p>Sobald ein Modul mit dem Autor „Ascandir“ installiert ist, erscheint es hier.</p></div>`;
@@ -763,7 +954,7 @@ class AscandirConfig extends ApplicationV2 {
       wrap.innerHTML = `
         <div class="am-state">
           <h2>Nichts gefunden für „${esc(this.query)}“</h2>
-          <p>Gesucht wird in Namen, Beschreibungen und Auswahlwerten der Einstellungen aller aktiven Ascandir-Module. Versuch ein kürzeres oder anderes Wort.</p>
+          <p>Gesucht wird in den Einstellungen aller aktiven Ascandir-Module und in den noch nicht installierten Modulen. Versuch ein kürzeres oder anderes Wort.</p>
           <button type="button" class="am-btn" data-action="clearSearch">Suche leeren</button>
         </div>`;
       return wrap;
@@ -773,8 +964,8 @@ class AscandirConfig extends ApplicationV2 {
       sec.className = "am-section am-result-group";
       sec.innerHTML = `
         <header class="am-result-head">
-          <h2><i class="${moduleIcon(g.mod)}" aria-hidden="true"></i> ${hl(shortTitle(g.mod), terms)}</h2>
-          <button type="button" class="am-link" data-action="select" data-module="${esc(g.mod.id)}">Modul öffnen <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+          <h2><i class="${moduleIcon(g.mod)}" aria-hidden="true"></i> ${hl(shortTitle(g.mod), terms)}${g.catalog ? ` <span class="am-tag">nicht installiert</span>` : ""}</h2>
+          <button type="button" class="am-link" data-action="select" data-module="${esc(g.catalog ? `catalog:${g.mod.id}` : g.mod.id)}">${g.catalog ? "Ansehen" : "Modul öffnen"} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
         </header>`;
       const list = document.createElement("div");
       list.className = "am-rows";
@@ -786,12 +977,48 @@ class AscandirConfig extends ApplicationV2 {
       if (!g.items.length) {
         const p = document.createElement("p");
         p.className = "am-empty-small";
-        p.textContent = "Der Modulname passt – öffne das Modul, um alle Einstellungen zu sehen.";
+        p.innerHTML = g.catalog ? hl(g.mod.description || "Noch nicht installiert.", terms) : "Der Modulname passt – öffne das Modul, um alle Einstellungen zu sehen.";
         list.append(p);
       }
       sec.append(list);
       wrap.append(sec);
     }
+    return wrap;
+  }
+
+  #buildCatalog(c) {
+    const wrap = document.createElement("div");
+    wrap.className = "am-module";
+    const notes = compatNotes(c);
+    const installed = game.modules.get(c.id);
+    wrap.innerHTML = `
+      <header class="am-head">
+        <i class="${moduleIcon(c)} am-head-icon" aria-hidden="true"></i>
+        <div class="am-head-text">
+          <h2>${esc(c.title)}</h2>
+          <p class="am-head-meta">Version ${esc(c.version)} auf GitHub · <code>${esc(c.id)}</code> · ${installed ? "installiert" : "nicht installiert"}</p>
+        </div>
+      </header>
+      ${c.description ? `<p class="am-desc">${esc(c.description)}</p>` : ""}
+      ${notes.length ? `<p class="am-warn"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><span>${esc(notes.join(" · "))}</span></p>` : ""}
+      <section class="am-section">
+        <h3 class="am-section-head">So installierst du es</h3>
+        ${c.manifest ? `
+        <div class="am-manifest">
+          <label for="am-manifest-${esc(c.id)}">Manifest-URL</label>
+          <div class="am-manifest-row">
+            <input type="text" id="am-manifest-${esc(c.id)}" readonly value="${esc(c.manifest)}">
+            <button type="button" class="am-btn am-btn-primary" data-action="copyManifest" data-url="${esc(c.manifest)}"><i class="fa-solid fa-copy" aria-hidden="true"></i> <span class="am-copy-label">Kopieren</span></button>
+          </div>
+        </div>` : `<p class="am-hint">Dieses Modul hat noch keine Manifest-URL – sieh auf GitHub nach.</p>`}
+        <ol class="am-steps">
+          <li>Manifest-URL kopieren.</li>
+          <li>In Foundry zur Einrichtung wechseln: Einstellungen-Seitenleiste → <b>Zurück zur Einrichtung</b> (nur als SL).</li>
+          <li>Reiter <b>Add-on-Module</b> → <b>Modul installieren</b>, die URL unten bei „Manifest-URL“ einfügen und auf <b>Installieren</b> klicken.</li>
+          <li>Welt starten und das Modul unter <b>Module verwalten</b> aktivieren.</li>
+        </ol>
+        ${c.url ? `<p><a class="am-extlink" href="${esc(c.url)}" target="_blank" rel="noopener">Auf GitHub ansehen <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a></p>` : ""}
+      </section>`;
     return wrap;
   }
 
@@ -814,7 +1041,8 @@ class AscandirConfig extends ApplicationV2 {
           <span>Knöpfe in der Werkzeugleiste</span>
         </label>` : ""}
       </header>
-      ${desc ? `<p class="am-desc">${esc(desc)}</p>` : ""}`;
+      ${desc ? `<p class="am-desc">${esc(desc)}</p>` : ""}
+      ${updateFor(mod) ? `<p class="am-update"><i class="fa-solid fa-circle-up" aria-hidden="true"></i><span>Version ${esc(updateFor(mod))} ist auf GitHub verfügbar. ${game.user.isGM ? "In der Einrichtung unter Add-on-Module auf <b>Update</b> klicken." : "Sag deinem SL Bescheid."}</span></p>` : ""}`;
 
     if (!mod.active) {
       wrap.insertAdjacentHTML("beforeend", `
@@ -1075,6 +1303,24 @@ class AscandirConfig extends ApplicationV2 {
         if (!this.query) this.render();
       });
     } else safeCall(def.onClick ?? def.onChange, event);
+  }
+
+  static async #onCopyManifest(event, target) {
+    const url = target.dataset.url;
+    const ok = await copyText(url);
+    if (ok) {
+      ui.notifications.info("Manifest-URL kopiert.");
+      target.querySelector(".am-copy-label").textContent = "Kopiert";
+    } else {
+      const input = target.closest(".am-manifest")?.querySelector("input");
+      input?.focus();
+      input?.select();
+      ui.notifications.warn("Kopieren nicht erlaubt – die URL ist markiert, drück Strg + C.");
+    }
+  }
+
+  static #onRefreshCatalog() {
+    loadCatalog({ force: true });
   }
 
   static #onModuleManagement() {

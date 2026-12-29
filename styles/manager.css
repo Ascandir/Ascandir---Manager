@@ -21,6 +21,18 @@
   right: 15%;
   border-top: 1px solid rgba(200, 160, 90, 0.55);
 }
+/* Ascandir-Rune (eigenes Zeichen, als Maske – nimmt die Textfarbe an) */
+.ascandir-rune::before {
+  content: "";
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  background-color: currentColor;
+  -webkit-mask: url("../assets/ascandir-rune.svg") center / contain no-repeat;
+  mask: url("../assets/ascandir-rune.svg") center / contain no-repeat;
+}
+
 /* Knopf in der Einstellungen-Seitenleiste */
 .ascandir-manager-settings-btn i {
   color: #c8a05a;
@@ -535,6 +547,7 @@
   max-width: none;
 }
 .ascandir-manager .am-state-inline p:last-child { margin-bottom: 0; }
+.ascandir-manager .am-result-group .am-empty-small { max-width: 75ch; line-height: 1.5; }
 .ascandir-manager .am-empty-small {
   margin: 0;
   padding: var(--am-s3) var(--am-s2);
@@ -570,6 +583,57 @@
 .ascandir-manager .am-status.has-changes { color: var(--am-ink); font-weight: 600; }
 .ascandir-manager .am-status.has-changes i { color: var(--am-accent); }
 .ascandir-manager .am-foot-actions { display: flex; gap: var(--am-s2); }
+
+/* Nicht installierte Module */
+.ascandir-manager .am-side-head .am-side-refresh {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+}
+.ascandir-manager .am-list-missing button.am-mod { color: var(--am-muted); }
+.ascandir-manager .am-list-missing .am-mod-icon { color: var(--am-muted); }
+.ascandir-manager .am-list-missing button.am-mod.is-selected { color: var(--am-ink); }
+.ascandir-manager .am-warn,
+.ascandir-manager .am-update {
+  display: flex;
+  align-items: baseline;
+  gap: var(--am-s2);
+  margin: var(--am-s3) 0 0;
+  max-width: 70ch;
+  line-height: 1.5;
+}
+.ascandir-manager .am-warn i { color: #e0a34a; }
+.ascandir-manager .am-update i { color: var(--am-accent); }
+.ascandir-manager .am-manifest { margin: var(--am-s2) 0 var(--am-s4); }
+.ascandir-manager .am-manifest label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: var(--am-s1);
+}
+.ascandir-manager .am-manifest-row {
+  display: flex;
+  gap: var(--am-s2);
+  align-items: center;
+}
+.ascandir-manager .am-manifest-row input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  font-size: var(--am-fs-meta);
+}
+.ascandir-manager .am-steps {
+  margin: 0 0 var(--am-s4);
+  padding-left: 1.4em;
+  line-height: 1.6;
+  max-width: 70ch;
+}
+.ascandir-manager .am-steps li { margin-bottom: var(--am-s1); }
+.ascandir-manager a.am-extlink {
+  color: var(--am-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ascandir-manager a.am-extlink i { font-size: 11px; margin-left: 2px; }
 
 /* Schmales Fenster: Zeilen stapeln, Seitenleiste schmaler */
 @container (max-width: 640px) {
