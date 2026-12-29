@@ -2,7 +2,7 @@
   "id": "ascandir-manager",
   "title": "Ascandir - Manager",
   "description": "Zentrales Menü für alle Ascandir-Module: eigene Gruppe ganz unten in der linken Werkzeugleiste mit den Steuerknöpfen aller aktiven Ascandir-Module, dazu ein Fenster, in dem alle installierten Ascandir-Module aufgelistet und konfiguriert werden.",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "authors": [
     {
       "name": "Ascandir"

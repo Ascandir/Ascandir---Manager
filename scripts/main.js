@@ -439,161 +439,623 @@ function onRenderSettingsConfig(app, html) {
 
 const { ApplicationV2 } = foundry.applications.api;
 
+const SCOPES = [
+  { id: "world", label: "Für alle Spieler (Welt)", icon: "fa-solid fa-earth-europe", short: "Welt" },
+  { id: "user", label: "Für deinen Benutzer", icon: "fa-solid fa-user", short: "Benutzer" },
+  { id: "client", label: "Nur auf diesem Rechner", icon: "fa-solid fa-desktop", short: "Dieser Rechner" }
+];
+const scopeOf = (s) => SCOPES.find((x) => x.id === (s.scope ?? "client")) ?? SCOPES[2];
+
+/** Suchbegriffe: Kleinbuchstaben, an Leerzeichen getrennt, alle müssen vorkommen. */
+const norm = (s) => String(s ?? "").toLocaleLowerCase("de");
+const termsOf = (q) => norm(q).split(/\s+/).filter(Boolean);
+
+/** Text escapen und Treffer markieren. */
+function hl(text, terms) {
+  const src = String(text ?? "");
+  if (!terms?.length || !src) return esc(src);
+  const low = norm(src);
+  const ranges = [];
+  for (const t of terms) {
+    let i = low.indexOf(t);
+    while (i !== -1) { ranges.push([i, i + t.length]); i = low.indexOf(t, i + t.length); }
+  }
+  if (!ranges.length || low.length !== src.length) return esc(src);
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of ranges) {
+    const last = merged.at(-1);
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([...r]);
+  }
+  let out = "";
+  let pos = 0;
+  for (const [a, b] of merged) {
+    out += esc(src.slice(pos, a)) + `<mark>${esc(src.slice(a, b))}</mark>`;
+    pos = b;
+  }
+  return out + esc(src.slice(pos));
+}
+
+/** Schnellzugriff-Aktionen eines Moduls (ohne Einstellungs-Menüs – die stehen unter „Einrichten“). */
+const actionsOf = (mod) => (mod.id === ID ? [] : toolDefsFor(mod).filter((d) => !String(d.name).startsWith("menu-")));
+const setupMenusOf = (mod) => (registered.get(mod.id)?.hideMenus ? [] : menusOf(mod.id));
+
 class AscandirConfig extends ApplicationV2 {
   static #instance = null;
 
   static open(moduleId) {
     this.#instance ??= new AscandirConfig();
-    if (moduleId) this.#instance.selected = moduleId;
+    if (moduleId) { this.#instance.selected = moduleId; this.#instance.query = ""; }
     this.#instance.render({ force: true });
     this.#instance.bringToFront?.();
     return this.#instance;
   }
 
   selected = null;
+  query = "";
+  /** Ungespeicherte Änderungen über alle Module: "namespace.key" → Wert */
+  dirty = new Map();
+  #searchTimer = null;
 
   static DEFAULT_OPTIONS = {
     id: "ascandir-manager-config",
     tag: "div",
     classes: ["ascandir-manager"],
-    window: { title: "Ascandir – Module", icon: "fa-solid fa-dragon", resizable: true },
-    position: { width: 860, height: 640 },
+    window: { title: "Ascandir Manager", icon: "fa-solid fa-dragon", resizable: true },
+    position: { width: 940, height: 700 },
     actions: {
       select: AscandirConfig.#onSelect,
       save: AscandirConfig.#onSave,
-      reset: AscandirConfig.#onReset,
+      discard: AscandirConfig.#onDiscard,
+      clearSearch: AscandirConfig.#onClearSearch,
+      revertRow: AscandirConfig.#onRevertRow,
+      defaultRow: AscandirConfig.#onDefaultRow,
+      resetModule: AscandirConfig.#onResetModule,
       openMenu: AscandirConfig.#onOpenMenu,
       runTool: AscandirConfig.#onRunTool,
       moduleManagement: AscandirConfig.#onModuleManagement
     }
   };
 
+  /* ---------- Aufbau ---------- */
+
   async _prepareContext() {
     const mods = ascandirModules();
     if (!mods.some((m) => m.id === this.selected)) this.selected = (mods.find((m) => m.active && m.id !== ID) ?? mods[0])?.id ?? null;
-    return { mods, current: mods.find((m) => m.id === this.selected) ?? null };
+    return { mods };
   }
 
-  async _renderHTML({ mods, current }) {
-    const hidden = hiddenModules();
+  async _renderHTML({ mods }) {
     const el = document.createElement("div");
-    el.className = "am-layout";
-
-    const list = mods.map((m) => `
-      <li class="am-mod ${m.id === this.selected ? "selected" : ""} ${m.active ? "" : "inactive"}" data-action="select" data-module="${esc(m.id)}">
-        <i class="${moduleIcon(m)} am-mod-icon"></i>
-        <span class="am-mod-text">
-          <span class="am-mod-title">${esc(shortTitle(m))}</span>
-          <span class="am-mod-meta">v${esc(m.version)}${m.active ? "" : " · nicht aktiv"}${hidden.has(m.id) && m.active ? " · ausgeblendet" : ""}</span>
-        </span>
-        <span class="am-dot ${m.active ? "on" : "off"}"></span>
-      </li>`).join("");
-
+    el.className = "am-shell";
     el.innerHTML = `
-      <aside class="am-side">
-        <header class="am-side-head"><i class="fa-solid fa-dragon"></i> Ascandir-Module <span class="am-count">${mods.filter((m) => m.active).length}/${mods.length}</span></header>
-        <ul class="am-list">${list || `<li class="am-empty">Keine Ascandir-Module installiert.</li>`}</ul>
-      </aside>
-      <section class="am-main"></section>`;
-
-    const main = el.querySelector(".am-main");
-    if (current) main.append(this.#renderModule(current, hidden));
-    else main.innerHTML = `<p class="am-empty">Wähle links ein Modul aus.</p>`;
+      <header class="am-top">
+        <div class="am-search" role="search">
+          <i class="fa-solid fa-magnifying-glass am-search-icon" aria-hidden="true"></i>
+          <input type="search" class="am-search-input" value="${esc(this.query)}" autocomplete="off" spellcheck="false"
+            aria-label="Einstellungen aller Ascandir-Module durchsuchen" placeholder="Einstellung suchen, z. B. Lautstärke, Sichtkegel, Rationen …">
+          <button type="button" class="am-icon-btn am-search-clear" data-action="clearSearch" aria-label="Suche leeren" data-tooltip="Suche leeren"${this.query ? "" : " hidden"}><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+          <kbd class="am-kbd" aria-hidden="true">Strg + F</kbd>
+        </div>
+        <p class="am-search-meta" aria-live="polite"></p>
+      </header>
+      <div class="am-body">
+        <nav class="am-side" aria-label="Ascandir-Module"></nav>
+        <div class="am-main" tabindex="-1"></div>
+      </div>
+      <footer class="am-foot">
+        <p class="am-status" aria-live="polite"></p>
+        <div class="am-foot-actions">
+          <button type="button" class="am-btn" data-action="discard">Änderungen verwerfen</button>
+          <button type="button" class="am-btn am-btn-primary" data-action="save"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Speichern</button>
+        </div>
+      </footer>`;
+    this.#fillSide(el.querySelector(".am-side"), mods);
+    this.#fillMain(el.querySelector(".am-main"), mods);
+    this.#fillMeta(el, mods);
+    this.#fillFooter(el);
     return el;
   }
 
   _replaceHTML(result, content) {
     const scroll = content.querySelector(".am-main")?.scrollTop ?? 0;
+    const hadFocus = content.querySelector(".am-search-input") === document.activeElement;
     content.replaceChildren(result);
     const main = content.querySelector(".am-main");
     if (main) main.scrollTop = scroll;
+    content.querySelector(".am-mod.is-selected")?.scrollIntoView?.({ block: "nearest" });
+    if (hadFocus) {
+      const input = content.querySelector(".am-search-input");
+      input?.focus();
+      input?.setSelectionRange?.(input.value.length, input.value.length);
+    }
   }
 
-  #renderModule(mod, hidden) {
-    const wrap = document.createElement("form");
-    wrap.className = "am-detail";
-    wrap.addEventListener("submit", (ev) => ev.preventDefault());
-    const desc = String(mod.description ?? "").trim();
+  _onFirstRender(context, options) {
+    super._onFirstRender?.(context, options);
+    setTimeout(() => this.element?.querySelector(".am-search-input")?.focus(), 50);
+  }
 
-    let html = `
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    const root = this.element;
+    const input = root.querySelector(".am-search-input");
+    input?.addEventListener("input", () => {
+      clearTimeout(this.#searchTimer);
+      this.#searchTimer = setTimeout(() => this.#setQuery(input.value), 90);
+    });
+    input?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && input.value) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        input.value = "";
+        this.#setQuery("");
+      }
+    });
+    root.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") {
+        ev.preventDefault();
+        input?.focus();
+        input?.select();
+      }
+    });
+    const main = root.querySelector(".am-main");
+    main.addEventListener("change", (ev) => this.#onFieldChange(ev));
+    main.addEventListener("input", (ev) => {
+      if (ev.target.matches?.('input[type="text"], input[type="number"], input[type="range"], textarea')) this.#onFieldChange(ev);
+    });
+  }
+
+  async close(options = {}) {
+    if (this.dirty.size && !options.force) {
+      const ok = await confirmDialog("Ungespeicherte Änderungen",
+        `Du hast ${this.dirty.size === 1 ? "eine Änderung" : `${this.dirty.size} Änderungen`}, die noch nicht gespeichert ist. Fenster trotzdem schließen und die Änderungen verwerfen?`);
+      if (!ok) return this;
+      this.dirty.clear();
+    }
+    return super.close(options);
+  }
+
+  /* ---------- Teile neu zeichnen, ohne das Suchfeld zu ersetzen ---------- */
+
+  #setQuery(q) {
+    this.query = q.trim();
+    const root = this.element;
+    if (!root) return;
+    const mods = ascandirModules();
+    root.querySelector(".am-search-clear").hidden = !this.query;
+    this.#fillSide(root.querySelector(".am-side"), mods);
+    const main = root.querySelector(".am-main");
+    this.#fillMain(main, mods);
+    main.scrollTop = 0;
+    this.#fillMeta(root, mods);
+  }
+
+  #refreshChrome() {
+    const root = this.element;
+    if (!root) return;
+    const mods = ascandirModules();
+    this.#fillSide(root.querySelector(".am-side"), mods);
+    this.#fillFooter(root);
+  }
+
+  /* ---------- Seitenleiste ---------- */
+
+  #dirtyCount(modId) {
+    let n = 0;
+    for (const k of this.dirty.keys()) if (k.startsWith(`${modId}.`)) n++;
+    return n;
+  }
+
+  #fillSide(side, mods) {
+    const hits = this.query ? this.#searchResults(mods).counts : null;
+    const hidden = hiddenModules();
+    const item = (m) => {
+      const selected = !this.query && m.id === this.selected;
+      const dirty = this.#dirtyCount(m.id);
+      const hitCount = hits?.get(m.id) ?? 0;
+      const meta = [`v${m.version}`];
+      if (m.active && hidden.has(m.id)) meta.push("nicht in der Leiste");
+      return `
+        <li>
+          <button type="button" class="am-mod${selected ? " is-selected" : ""}${hits && !hitCount ? " is-nohit" : ""}" data-action="select" data-module="${esc(m.id)}"
+            ${selected ? 'aria-current="true"' : ""} title="${esc(m.title)}">
+            <i class="${moduleIcon(m)} am-mod-icon" aria-hidden="true"></i>
+            <span class="am-mod-text">
+              <span class="am-mod-title">${esc(shortTitle(m))}</span>
+              <span class="am-mod-meta">${esc(meta.join(" · "))}</span>
+            </span>
+            ${dirty ? `<span class="am-mod-dirty" data-tooltip="${dirty} ungespeichert"><i class="fa-solid fa-pen" aria-hidden="true"></i><span class="am-sr">${dirty} ungespeicherte Änderung(en)</span>${dirty}</span>` : ""}
+            ${hits && hitCount ? `<span class="am-mod-hits"><span class="am-sr">Treffer: </span>${hitCount}</span>` : ""}
+          </button>
+        </li>`;
+    };
+    const active = mods.filter((m) => m.active);
+    const inactive = mods.filter((m) => !m.active);
+    if (!mods.length) {
+      side.innerHTML = `<p class="am-empty-small">Keine Ascandir-Module installiert.</p>`;
+      return;
+    }
+    side.innerHTML = `
+      <h2 class="am-side-head">Aktiv <span class="am-side-count">${active.length}</span></h2>
+      <ul class="am-list">${active.map(item).join("")}</ul>
+      ${inactive.length ? `<h2 class="am-side-head">Nicht aktiv <span class="am-side-count">${inactive.length}</span></h2>
+      <ul class="am-list am-list-inactive">${inactive.map(item).join("")}</ul>` : ""}`;
+  }
+
+  /* ---------- Suche ---------- */
+
+  #searchResults(mods) {
+    const terms = termsOf(this.query);
+    const groups = [];
+    const counts = new Map();
+    if (!terms.length) return { groups, counts, terms, total: 0 };
+    const matches = (...fields) => {
+      const hay = norm(fields.join(" \u0001 "));
+      return terms.every((t) => hay.includes(t));
+    };
+    const score = (name, hint) => {
+      const n = norm(name);
+      const h = norm(hint);
+      let sc = 0;
+      for (const t of terms) sc += n.startsWith(t) ? 6 : n.includes(t) ? 4 : h.includes(t) ? 1 : 0;
+      return sc;
+    };
+    for (const mod of mods.filter((m) => m.active)) {
+      const modName = `${mod.title} ${shortTitle(mod)}`;
+      const items = [];
+      for (const s of settingsOf(mod.id)) {
+        const name = loc(s.name) || s.key;
+        const hint = loc(s.hint);
+        const choices = s.choices ? Object.values(s.choices).map(loc).join(" ") : "";
+        if (matches(name, hint, s.key, choices, modName)) items.push({ kind: "setting", s, score: score(name, hint) });
+      }
+      for (const m of setupMenusOf(mod)) {
+        const name = loc(m.name) || loc(m.label) || m.key;
+        const hint = loc(m.hint);
+        if (matches(name, hint, loc(m.label), m.key, modName)) items.push({ kind: "menu", m, score: score(name, hint) });
+      }
+      actionsOf(mod).forEach((a, index) => {
+        if (matches(a.title, a.name, modName)) items.push({ kind: "action", a, index, score: score(a.title, "") });
+      });
+      const titleHit = terms.every((t) => norm(modName).includes(t));
+      if (!items.length && !titleHit) continue;
+      items.sort((x, y) => y.score - x.score);
+      const best = (titleHit ? 8 : 0) + (items[0]?.score ?? 0);
+      groups.push({ mod, items, titleHit, best });
+      counts.set(mod.id, items.length || 1);
+    }
+    groups.sort((a, b) => b.best - a.best || shortTitle(a.mod).localeCompare(shortTitle(b.mod), "de"));
+    const total = groups.reduce((n, g) => n + g.items.length, 0);
+    return { groups, counts, terms, total };
+  }
+
+  #fillMeta(root, mods) {
+    const meta = root.querySelector(".am-search-meta");
+    if (!meta) return;
+    if (!this.query) { meta.textContent = ""; meta.hidden = true; return; }
+    const { groups, total } = this.#searchResults(mods);
+    meta.hidden = false;
+    meta.textContent = groups.length
+      ? `${total} ${total === 1 ? "Treffer" : "Treffer"} in ${groups.length} ${groups.length === 1 ? "Modul" : "Modulen"}`
+      : "Keine Treffer";
+  }
+
+  /* ---------- Hauptbereich ---------- */
+
+  #fillMain(main, mods) {
+    main.replaceChildren();
+    if (this.query) return main.append(this.#buildSearch(mods));
+    const mod = mods.find((m) => m.id === this.selected);
+    if (!mod) {
+      main.innerHTML = `<div class="am-state"><h2>Keine Ascandir-Module gefunden</h2><p>Sobald ein Modul mit dem Autor „Ascandir“ installiert ist, erscheint es hier.</p></div>`;
+      return;
+    }
+    main.append(this.#buildModule(mod));
+  }
+
+  #buildSearch(mods) {
+    const { groups, terms } = this.#searchResults(mods);
+    const wrap = document.createElement("div");
+    wrap.className = "am-results";
+    if (!groups.length) {
+      wrap.innerHTML = `
+        <div class="am-state">
+          <h2>Nichts gefunden für „${esc(this.query)}“</h2>
+          <p>Gesucht wird in Namen, Beschreibungen und Auswahlwerten der Einstellungen aller aktiven Ascandir-Module. Versuch ein kürzeres oder anderes Wort.</p>
+          <button type="button" class="am-btn" data-action="clearSearch">Suche leeren</button>
+        </div>`;
+      return wrap;
+    }
+    for (const g of groups) {
+      const sec = document.createElement("section");
+      sec.className = "am-section am-result-group";
+      sec.innerHTML = `
+        <header class="am-result-head">
+          <h2><i class="${moduleIcon(g.mod)}" aria-hidden="true"></i> ${hl(shortTitle(g.mod), terms)}</h2>
+          <button type="button" class="am-link" data-action="select" data-module="${esc(g.mod.id)}">Modul öffnen <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
+        </header>`;
+      const list = document.createElement("div");
+      list.className = "am-rows";
+      for (const it of g.items) {
+        if (it.kind === "setting") list.append(this.#buildRow(it.s, terms, { showScope: true }));
+        else if (it.kind === "menu") list.append(this.#buildMenuRow(it.m, terms));
+        else list.append(this.#buildActionRow(g.mod, it.a, it.index, terms));
+      }
+      if (!g.items.length) {
+        const p = document.createElement("p");
+        p.className = "am-empty-small";
+        p.textContent = "Der Modulname passt – öffne das Modul, um alle Einstellungen zu sehen.";
+        list.append(p);
+      }
+      sec.append(list);
+      wrap.append(sec);
+    }
+    return wrap;
+  }
+
+  #buildModule(mod) {
+    const wrap = document.createElement("div");
+    wrap.className = "am-module";
+    const desc = String(mod.description ?? "").trim();
+    const hidden = hiddenModules();
+    const showToggle = mod.active && mod.id !== ID;
+    wrap.innerHTML = `
       <header class="am-head">
-        <i class="${moduleIcon(mod)}"></i>
-        <div>
+        <i class="${moduleIcon(mod)} am-head-icon" aria-hidden="true"></i>
+        <div class="am-head-text">
           <h2>${esc(mod.title)}</h2>
-          <div class="am-sub">Version ${esc(mod.version)} · <code>${esc(mod.id)}</code></div>
+          <p class="am-head-meta">Version ${esc(mod.version)} · <code>${esc(mod.id)}</code>${mod.active ? "" : " · nicht aktiv"}</p>
         </div>
+        ${showToggle ? `
+        <label class="am-switch" data-tooltip="Wirkt sofort, nur für dich">
+          <input type="checkbox" class="am-shown" data-module="${esc(mod.id)}" ${hidden.has(mod.id) ? "" : "checked"}>
+          <span>Knöpfe in der Werkzeugleiste</span>
+        </label>` : ""}
       </header>
       ${desc ? `<p class="am-desc">${esc(desc)}</p>` : ""}`;
 
     if (!mod.active) {
-      html += `<div class="am-note"><i class="fa-solid fa-power-off"></i> Dieses Modul ist installiert, aber in dieser Welt nicht aktiviert.
-        ${game.user.isGM ? `<button type="button" data-action="moduleManagement"><i class="fa-solid fa-cube"></i> Modulverwaltung öffnen</button>` : ""}</div>`;
-      wrap.innerHTML = html;
+      wrap.insertAdjacentHTML("beforeend", `
+        <div class="am-state am-state-inline">
+          <h3>Dieses Modul ist installiert, aber in dieser Welt nicht aktiviert.</h3>
+          <p>Aktiviere es in der Modulverwaltung, dann erscheinen hier seine Einstellungen.</p>
+          ${game.user.isGM ? `<button type="button" class="am-btn" data-action="moduleManagement"><i class="fa-solid fa-cube" aria-hidden="true"></i> Modulverwaltung öffnen</button>` : ""}
+        </div>`);
       return wrap;
     }
 
-    // Anzeige im Menü (pro Benutzer)
-    if (mod.id !== ID) {
-      html += `
-        <fieldset class="am-box">
-          <legend>Ascandir-Menü</legend>
-          <label class="am-check"><input type="checkbox" name="${ID}.__shown" ${hidden.has(mod.id) ? "" : "checked"}>
-          Knöpfe dieses Moduls im Ascandir-Menü links anzeigen</label>
-        </fieldset>`;
-      const tools = toolDefsFor(mod);
-      if (tools.length) {
-        html += `<fieldset class="am-box"><legend>Schnellzugriff</legend><div class="am-buttons">${tools.map((t, i) => `
-          <button type="button" data-action="runTool" data-module="${esc(mod.id)}" data-index="${i}"><i class="${esc(t.icon || moduleIcon(mod))}"></i> ${esc(t.title)}</button>`).join("")}</div></fieldset>`;
-      }
+    const actions = actionsOf(mod);
+    if (actions.length) {
+      const sec = document.createElement("section");
+      sec.className = "am-section";
+      sec.innerHTML = `<h3 class="am-section-head">Schnellzugriff</h3>
+        <div class="am-actions">${actions.map((a, i) => {
+          const pressed = a.toggle ? !!(typeof a.active === "function" ? safeCall(a.active) : a.active) : null;
+          return `<button type="button" class="am-btn am-btn-quiet" data-action="runTool" data-module="${esc(mod.id)}" data-index="${i}"${pressed === null ? "" : ` aria-pressed="${pressed}"`}>
+            <i class="${esc(a.icon || moduleIcon(mod))}" aria-hidden="true"></i> ${esc(a.title)}${pressed === null ? "" : `<span class="am-state-tag">${pressed ? "an" : "aus"}</span>`}</button>`;
+        }).join("")}</div>`;
+      wrap.append(sec);
     }
 
-    const menus = registered.get(mod.id)?.hideMenus ? [] : menusOf(mod.id);
-    // Menüs, die schon als Knopf im Schnellzugriff stehen, nicht noch einmal unter „Weitere Einstellungen“ zeigen
-    const menusInQuick = mod.id !== ID && !registered.get(mod.id)?.skipMenus;
-    if (menus.length && !menusInQuick) {
-      html += `<fieldset class="am-box"><legend>Weitere Einstellungen</legend>${menus.map((m) => `
-        <div class="am-row">
-          <div class="am-label"><span>${esc(loc(m.name))}</span>${m.hint ? `<p class="am-hint">${esc(loc(m.hint))}</p>` : ""}</div>
-          <div class="am-field"><button type="button" data-action="openMenu" data-key="${esc(`${m.namespace}.${m.key}`)}"><i class="${esc(m.icon || "fa-solid fa-sliders")}"></i> ${esc(loc(m.label) || loc(m.name))}</button></div>
-        </div>`).join("")}</fieldset>`;
+    const menus = setupMenusOf(mod);
+    if (menus.length) {
+      const sec = document.createElement("section");
+      sec.className = "am-section";
+      sec.innerHTML = `<h3 class="am-section-head">Einrichten</h3>`;
+      const rows = document.createElement("div");
+      rows.className = "am-rows";
+      for (const m of menus) rows.append(this.#buildMenuRow(m, []));
+      sec.append(rows);
+      wrap.append(sec);
     }
 
     const settings = settingsOf(mod.id);
-    wrap.innerHTML = html;
-
-    if (settings.length) {
-      const box = document.createElement("fieldset");
-      box.className = "am-box";
-      box.innerHTML = `<legend>Einstellungen</legend>`;
-      const groups = [["world", "Welt (gilt für alle)"], ["user", "Benutzer"], ["client", "Nur auf diesem Rechner"]];
-      for (const [scope, label] of groups) {
-        const list = settings.filter((s) => (s.scope ?? "client") === scope);
-        if (!list.length) continue;
-        const h = document.createElement("h3");
-        h.className = "am-scope";
-        h.textContent = label;
-        box.append(h);
-        for (const s of list) box.append(buildRow(s));
-      }
-      wrap.append(box);
-    } else if (!menus.length) {
-      const p = document.createElement("p");
-      p.className = "am-empty";
-      p.textContent = "Dieses Modul hat keine Einstellungen, die du hier ändern kannst.";
-      wrap.append(p);
+    for (const scope of SCOPES) {
+      const list = settings.filter((s) => (s.scope ?? "client") === scope.id);
+      if (!list.length) continue;
+      const sec = document.createElement("section");
+      sec.className = "am-section";
+      sec.innerHTML = `<h3 class="am-section-head"><i class="${scope.icon}" aria-hidden="true"></i> ${scope.label}</h3>`;
+      const rows = document.createElement("div");
+      rows.className = "am-rows";
+      for (const s of list) rows.append(this.#buildRow(s, []));
+      sec.append(rows);
+      wrap.append(sec);
     }
 
-    const foot = document.createElement("footer");
-    foot.className = "am-foot";
-    foot.innerHTML = `
-      ${settings.length ? `<button type="button" data-action="reset"><i class="fa-solid fa-rotate-left"></i> Standardwerte</button>` : ""}
-      <button type="button" class="am-save" data-action="save"><i class="fa-solid fa-floppy-disk"></i> Speichern</button>`;
-    wrap.append(foot);
+    if (settings.length) {
+      wrap.insertAdjacentHTML("beforeend", `
+        <div class="am-module-foot">
+          <button type="button" class="am-btn am-btn-quiet" data-action="resetModule" data-module="${esc(mod.id)}"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Alle auf Standard setzen</button>
+          <span class="am-hint">Trägt nur die Standardwerte ein – übernommen wird erst mit „Speichern“.</span>
+        </div>`);
+    } else if (!menus.length && !actions.length) {
+      wrap.insertAdjacentHTML("beforeend", `<div class="am-state am-state-inline"><p>Dieses Modul hat keine Einstellungen, die du hier ändern kannst.</p></div>`);
+    }
     return wrap;
   }
 
+  /* ---------- Zeilen ---------- */
+
+  #buildRow(s, terms, { showScope = false } = {}) {
+    const key = settingKey(s);
+    const saved = game.settings.get(s.namespace, s.key);
+    const isDirty = this.dirty.has(key);
+    const value = isDirty ? this.dirty.get(key) : saved;
+    const inputId = `am-f-${key.replace(/[^a-z0-9_-]/gi, "_")}`;
+    const row = document.createElement("div");
+    row.className = `am-row${isDirty ? " is-dirty" : ""}`;
+    row.dataset.key = key;
+    const scope = scopeOf(s);
+    row.innerHTML = `
+      <div class="am-label">
+        <label for="${inputId}">${hl(loc(s.name) || s.key, terms)}</label>
+        <span class="am-tags">
+          <span class="am-dirty-tag"${isDirty ? "" : " hidden"}><i class="fa-solid fa-pen" aria-hidden="true"></i> Geändert</span>
+          ${showScope ? `<span class="am-tag"><i class="${scope.icon}" aria-hidden="true"></i> ${scope.short}</span>` : ""}
+          ${s.requiresReload ? `<span class="am-tag"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Neu laden nötig</span>` : ""}
+        </span>
+        ${s.hint ? `<p class="am-hint">${hl(loc(s.hint), terms)}</p>` : ""}
+      </div>
+      <div class="am-field"></div>
+      <div class="am-row-actions"></div>`;
+    let input;
+    try {
+      input = buildInput(s, value);
+      const focusable = input.matches?.("input, select, textarea") ? input : input.querySelector?.("input, select, textarea");
+      if (focusable) focusable.id = inputId;
+      else input.id = inputId;
+    } catch (err) {
+      console.warn(`${ID} | Eingabefeld für ${key} fehlgeschlagen`, err);
+      input = document.createElement("span");
+      input.className = "am-hint";
+      input.textContent = "Dieser Einstellungstyp lässt sich hier nicht bearbeiten.";
+    }
+    row.querySelector(".am-field").append(input);
+    this.#fillRowActions(row, s, value, isDirty);
+    return row;
+  }
+
+  #fillRowActions(row, s, value, isDirty) {
+    const box = row.querySelector(".am-row-actions");
+    const tag = row.querySelector(".am-dirty-tag");
+    if (tag) tag.hidden = !isDirty;
+    const atDefault = sameValue(value, defaultOf(s));
+    box.innerHTML = `
+      ${isDirty ? `<button type="button" class="am-icon-btn" data-action="revertRow" data-key="${esc(row.dataset.key)}" aria-label="Änderung zurücknehmen" data-tooltip="Änderung zurücknehmen"><i class="fa-solid fa-arrow-rotate-left" aria-hidden="true"></i></button>` : ""}
+      ${atDefault ? "" : `<button type="button" class="am-icon-btn" data-action="defaultRow" data-key="${esc(row.dataset.key)}" aria-label="Standardwert eintragen" data-tooltip="Standardwert eintragen"><i class="fa-solid fa-eraser" aria-hidden="true"></i></button>`}`;
+  }
+
+  #buildMenuRow(m, terms) {
+    const row = document.createElement("div");
+    row.className = "am-row am-row-menu";
+    row.innerHTML = `
+      <div class="am-label">
+        <span class="am-label-text">${hl(loc(m.name) || loc(m.label) || m.key, terms)}</span>
+        ${m.hint ? `<p class="am-hint">${hl(loc(m.hint), terms)}</p>` : ""}
+      </div>
+      <div class="am-field">
+        <button type="button" class="am-btn" data-action="openMenu" data-key="${esc(`${m.namespace}.${m.key}`)}">
+          <i class="${esc(m.icon || "fa-solid fa-sliders")}" aria-hidden="true"></i> ${esc(loc(m.label) || "Öffnen")}</button>
+      </div>
+      <div class="am-row-actions"></div>`;
+    return row;
+  }
+
+  #buildActionRow(mod, a, index, terms) {
+    const row = document.createElement("div");
+    row.className = "am-row am-row-menu";
+    row.innerHTML = `
+      <div class="am-label">
+        <span class="am-label-text">${hl(a.title, terms)}</span>
+        <span class="am-tags"><span class="am-tag"><i class="fa-solid fa-bolt" aria-hidden="true"></i> Aktion</span></span>
+      </div>
+      <div class="am-field">
+        <button type="button" class="am-btn" data-action="runTool" data-module="${esc(mod.id)}" data-index="${index}">
+          <i class="${esc(a.icon || moduleIcon(mod))}" aria-hidden="true"></i> Ausführen</button>
+      </div>
+      <div class="am-row-actions"></div>`;
+    return row;
+  }
+
+  /* ---------- Änderungen verfolgen ---------- */
+
+  #onFieldChange(ev) {
+    const t = ev.target;
+    if (t.classList?.contains("am-shown")) return this.#toggleShown(t);
+    const row = t.closest?.(".am-row[data-key]");
+    if (!row) return;
+    const s = game.settings.settings.get(row.dataset.key);
+    if (!s) return;
+    const input = row.querySelector(".am-field > *");
+    let value;
+    try { value = readInput(input, s); } catch (err) { return; }
+    const saved = game.settings.get(s.namespace, s.key);
+    const isDirty = !sameValue(value, saved);
+    if (isDirty) this.dirty.set(row.dataset.key, value);
+    else this.dirty.delete(row.dataset.key);
+    row.classList.toggle("is-dirty", isDirty);
+    this.#fillRowActions(row, s, value, isDirty);
+    this.#refreshChrome();
+  }
+
+  async #toggleShown(input) {
+    const hidden = hiddenModules();
+    if (input.checked) hidden.delete(input.dataset.module);
+    else hidden.add(input.dataset.module);
+    await game.settings.set(ID, "hiddenModules", Array.from(hidden));
+    this.#refreshChrome();
+  }
+
+  #fillFooter(root) {
+    const status = root.querySelector(".am-status");
+    const save = root.querySelector('[data-action="save"]');
+    const discard = root.querySelector('[data-action="discard"]');
+    const n = this.dirty.size;
+    const modCount = new Set(Array.from(this.dirty.keys()).map((k) => k.split(".")[0])).size;
+    status.innerHTML = n
+      ? `<i class="fa-solid fa-pen" aria-hidden="true"></i> ${n === 1 ? "1 ungespeicherte Änderung" : `${n} ungespeicherte Änderungen`}${modCount > 1 ? ` in ${modCount} Modulen` : ""}`
+      : `<i class="fa-solid fa-check" aria-hidden="true"></i> Alles gespeichert`;
+    status.classList.toggle("has-changes", !!n);
+    save.disabled = !n;
+    discard.disabled = !n;
+  }
+
+  /** Eine Zeile (wo auch immer sie gerade steht) auf einen Wert setzen. */
+  #setRowValue(key, value) {
+    const s = game.settings.settings.get(key);
+    const row = this.element?.querySelector(`.am-row[data-key="${CSS.escape(key)}"]`);
+    if (!s) return;
+    const saved = game.settings.get(s.namespace, s.key);
+    if (sameValue(value, saved)) this.dirty.delete(key);
+    else this.dirty.set(key, value);
+    if (row) row.replaceWith(this.#buildRow(s, termsOf(this.query), { showScope: !!this.query }));
+  }
+
+  /* ---------- Aktionen ---------- */
+
   static #onSelect(event, target) {
     this.selected = target.dataset.module;
+    if (this.query) {
+      this.query = "";
+      const input = this.element.querySelector(".am-search-input");
+      if (input) input.value = "";
+    }
+    this.render();
+  }
+
+  static #onClearSearch() {
+    const input = this.element.querySelector(".am-search-input");
+    if (input) { input.value = ""; input.focus(); }
+    this.#setQuery("");
+  }
+
+  static #onRevertRow(event, target) {
+    const key = target.dataset.key;
+    const s = game.settings.settings.get(key);
+    if (s) this.#setRowValue(key, game.settings.get(s.namespace, s.key));
+    this.#refreshChrome();
+  }
+
+  static #onDefaultRow(event, target) {
+    const key = target.dataset.key;
+    const s = game.settings.settings.get(key);
+    if (s) this.#setRowValue(key, defaultOf(s));
+    this.#refreshChrome();
+  }
+
+  static #onResetModule(event, target) {
+    const modId = target.dataset.module;
+    for (const s of settingsOf(modId)) this.#setRowValue(settingKey(s), defaultOf(s));
+    this.#refreshChrome();
+    ui.notifications.info("Standardwerte eingetragen. Übernommen wird erst mit „Speichern“, „Änderungen verwerfen“ macht es rückgängig.");
+  }
+
+  static #onDiscard() {
+    if (!this.dirty.size) return;
+    this.dirty.clear();
     this.render();
   }
 
@@ -604,11 +1066,14 @@ class AscandirConfig extends ApplicationV2 {
 
   static #onRunTool(event, target) {
     const mod = game.modules.get(target.dataset.module);
-    const def = mod && toolDefsFor(mod)[Number(target.dataset.index)];
+    const def = mod && actionsOf(mod)[Number(target.dataset.index)];
     if (!def) return;
     if (def.toggle) {
       const next = !(typeof def.active === "function" ? safeCall(def.active) : def.active);
-      Promise.resolve(safeCall(def.onClick ?? def.onChange, next)).then(() => refreshControls());
+      Promise.resolve(safeCall(def.onClick ?? def.onChange, next)).then(() => {
+        refreshControls();
+        if (!this.query) this.render();
+      });
     } else safeCall(def.onClick ?? def.onChange, event);
   }
 
@@ -617,63 +1082,30 @@ class AscandirConfig extends ApplicationV2 {
     if (MM) new MM().render(true);
   }
 
-  static async #onReset() {
-    const mod = game.modules.get(this.selected);
-    if (!mod) return;
-    const ok = await confirmDialog("Standardwerte", `Alle hier angezeigten Einstellungen von „${esc(shortTitle(mod))}“ auf die Standardwerte zurücksetzen?`);
-    if (!ok) return;
-    const form = this.element.querySelector("form.am-detail");
-    for (const s of settingsOf(mod.id)) {
-      const input = form?.querySelector(`[name="${CSS.escape(settingKey(s))}"]`);
-      if (input) writeInput(input, s, defaultOf(s));
-    }
-    ui.notifications.info("Standardwerte eingetragen – zum Übernehmen „Speichern“ drücken.");
-  }
-
   static async #onSave() {
-    const mod = game.modules.get(this.selected);
-    const form = this.element.querySelector("form.am-detail");
-    if (!mod || !form) return;
+    if (!this.dirty.size) return;
     let reloadWorld = false;
     let reloadClient = false;
-    let changed = 0;
-
-    const shown = form.querySelector(`[name="${ID}.__shown"]`);
-    if (shown) {
-      const hidden = hiddenModules();
-      const was = !hidden.has(mod.id);
-      if (shown.checked !== was) {
-        if (shown.checked) hidden.delete(mod.id);
-        else hidden.add(mod.id);
-        await game.settings.set(ID, "hiddenModules", Array.from(hidden));
-        changed++;
-      }
-    }
-
-    for (const s of settingsOf(mod.id)) {
-      const key = settingKey(s);
-      const input = form.querySelector(`[name="${CSS.escape(key)}"]`);
-      if (!input) continue;
-      let value;
-      try { value = readInput(input, s); } catch (err) {
-        ui.notifications.warn(`${loc(s.name) || s.key}: ungültiger Wert`);
-        continue;
-      }
-      const current = game.settings.get(s.namespace, s.key);
-      if (sameValue(current, value)) continue;
+    let saved = 0;
+    const failed = [];
+    for (const [key, value] of Array.from(this.dirty.entries())) {
+      const s = game.settings.settings.get(key);
+      if (!s) { this.dirty.delete(key); continue; }
       try {
         await game.settings.set(s.namespace, s.key, value);
-        changed++;
+        this.dirty.delete(key);
+        saved++;
         if (s.requiresReload) {
           if (s.scope === "world") reloadWorld = true;
           else reloadClient = true;
         }
       } catch (err) {
-        reportError(err);
+        console.error(`${ID} | ${key} konnte nicht gespeichert werden`, err);
+        failed.push(loc(s.name) || s.key);
       }
     }
-
-    ui.notifications.info(changed ? `${shortTitle(mod)}: ${changed} Einstellung(en) gespeichert.` : "Keine Änderungen.");
+    if (failed.length) ui.notifications.error(`Nicht gespeichert: ${failed.join(", ")}. Die Änderungen bleiben markiert.`);
+    else ui.notifications.info(saved === 1 ? "1 Einstellung gespeichert." : `${saved} Einstellungen gespeichert.`);
     refreshControls();
     this.render();
     if (reloadWorld || reloadClient) {
@@ -722,27 +1154,6 @@ function sameValue(a, b) {
     try { return JSON.stringify(a) === JSON.stringify(b); } catch (err) { return false; }
   }
   return false;
-}
-
-function buildRow(s) {
-  const row = document.createElement("div");
-  row.className = "am-row";
-  const value = game.settings.get(s.namespace, s.key);
-  const label = document.createElement("div");
-  label.className = "am-label";
-  label.innerHTML = `<label>${esc(loc(s.name) || s.key)}${s.requiresReload ? ` <i class="fa-solid fa-rotate-right am-reload" data-tooltip="Erfordert Neuladen"></i>` : ""}</label>${s.hint ? `<p class="am-hint">${esc(loc(s.hint))}</p>` : ""}`;
-  const field = document.createElement("div");
-  field.className = "am-field";
-  let input;
-  try { input = buildInput(s, value); } catch (err) {
-    console.warn(`${ID} | Eingabefeld für ${settingKey(s)} fehlgeschlagen`, err);
-    input = document.createElement("span");
-    input.className = "am-hint";
-    input.textContent = "(nur in den Spieleinstellungen änderbar)";
-  }
-  field.append(input);
-  row.append(label, field);
-  return row;
 }
 
 function buildInput(s, value) {
@@ -834,11 +1245,6 @@ function readInput(el, s) {
   return raw ?? "";
 }
 
-function writeInput(el, s, value) {
-  if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = !!value;
-  else if ("value" in el) el.value = value ?? "";
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-}
 
 /* -------------------------------------------- */
 /*  Start                                       */

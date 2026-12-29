@@ -5,12 +5,11 @@ Zentrales Menü für alle Ascandir-Module in Foundry VTT v14.
 ## Was es macht
 
 - **Eigene Gruppe in der linken Werkzeugleiste** (Drachen-Symbol, ganz unten). Ein Klick darauf füllt die Spalte rechts daneben mit den Steuerknöpfen aller **aktiven** Ascandir-Module – getrennt nach Modul.
-- **Knopf „Ascandir Manager“** in der Einstellungen-Seitenleiste rechts (unter „Game Settings“ bzw. „DAS Settings“): öffnet ein Fenster mit **allen installierten** Ascandir-Modulen (aktiv und inaktiv). Pro Modul:
-  - Version, Beschreibung, Status
-  - Schnellzugriff auf die Knöpfe des Moduls
-  - weitere Einstellungs-Fenster des Moduls
-  - alle normalen Einstellungen (Welt / Benutzer / nur dieser Rechner) zum direkten Bearbeiten
-  - „Im Ascandir-Menü anzeigen“ (pro Benutzer)
+- **Knopf „Ascandir Manager“** in der Einstellungen-Seitenleiste rechts (unter „Game Settings“ bzw. „DAS Settings“): öffnet das Verwaltungsfenster.
+  - **Suche oben** (Strg + F): durchsucht beim Tippen die Einstellungen, Einrichtungsfenster und Aktionen aller aktiven Ascandir-Module. Treffer sind nach Modul gruppiert, die Fundstelle ist markiert, links steht die Trefferzahl je Modul. Escape leert die Suche.
+  - **Modulliste links**, getrennt nach aktiv / nicht aktiv. Rechts pro Modul: Schnellzugriff, Einrichten, Einstellungen nach Geltungsbereich (Welt / Benutzer / dieser Rechner).
+  - **Gesammeltes Speichern**: Änderungen in beliebig vielen Modulen bleiben erhalten, auch beim Suchen oder Modulwechsel, und werden unten mit „Speichern“ übernommen. Jede geänderte Zeile ist markiert und lässt sich einzeln zurücknehmen oder auf den Standardwert setzen. Schließen mit offenen Änderungen fragt nach.
+  - „Knöpfe in der Werkzeugleiste“ pro Modul (wirkt sofort, nur für dich).
 - Knöpfe, die Ascandir-Module bisher in die Token-Leiste hängen (Combat HUD, Gruppenübersicht, NSC-Belebung, Sichtkegel …), wandern ins Ascandir-Menü. Abschaltbar in den Einstellungen.
 - Die Einstellungen der anderen Ascandir-Module verschwinden aus dem normalen Fenster „Game Settings“ und sind nur noch im Manager zu finden (abschaltbar).
 - Ascandir-Module werden am Autor „Ascandir“ erkannt (oder Titel bzw. ID beginnt mit „Ascandir“).
